@@ -70,6 +70,7 @@ class MapClass: public GScreenClass
 		/*
 		 * Isometric playfield <-> cell coordinate conversions
 		 */
+		Rect const & Local_Dimensions() const { return LocalRect; }
 		Point2D PlayRect_To_Cell_Point(Point2D const & point) const;
 		Point2D LocalRect_To_Cell_Point(Point2D const & point) const;
 		Point2D Cell_To_PlayRect_Point(Point2D const & point) const;

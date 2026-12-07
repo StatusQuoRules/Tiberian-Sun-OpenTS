@@ -43,6 +43,7 @@
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
 #include "always.h"
+#include "wavesurvival.h"
 
 #include "saveload.h"
 
@@ -157,6 +158,11 @@
 ********************************** Defines **********************************
 */
 unsigned int ExpectedGameVersion = LoadOptionsClass::GAMEVER_OPENTS;
+
+bool Is_Local_Save_Version(unsigned int version)
+{
+	return version == ExpectedGameVersion || version == WAVE_SURVIVAL_SAVE_VERSION;
+}
 
 
 /// <summary>
@@ -1030,9 +1036,10 @@ bool Save_Game(const char *file_name, char const * descr)
 	DebugString("\nSAVING GAME [%s - %s]\n", file_name, descr);
 
 	Swizzler.Begin_Save();
+	if (Is_Wave_Survival()) Session.Options.GameSpeed = Options.GameSpeed;
 
 	SaveVersionInfo info;
-	info.Set_Internal_Version(ExpectedGameVersion);
+	info.Set_Internal_Version(Is_Wave_Survival() ? WAVE_SURVIVAL_SAVE_VERSION : ExpectedGameVersion);
 	info.Set_Scenario_Description(descr);
 	info.Set_Version(1);
 	info.Set_Player_House(PlayerPtr->Class->GivenName);
@@ -1053,6 +1060,10 @@ bool Save_Game(const char *file_name, char const * descr)
 	DebugString("Calling Put_All()\n");
 	SaveStreamClass stream(file.Content, SaveStreamClass::MODE_SAVE);
 	bool res = Put_All(stream, 0);
+	if (res && Is_Wave_Survival()) {
+		Serialize_Wave_Survival(stream);
+		res = !stream.Was_Error();
+	}
 	if (!res) {
 		DebugString("\t***** FAILED!\n");
 	}
@@ -1133,11 +1144,15 @@ bool Load_Game(const char *file_name)
 	if (!info.Load(file)) {
 		return(false);
 	}
-	if (info.Get_Internal_Version() != ExpectedGameVersion) {
+	if (!Is_Local_Save_Version(info.Get_Internal_Version())) {
 		return(false);
 	}
 
-	LoadedSaveVersion = info.Get_Internal_Version();
+	bool const survival = info.Get_Internal_Version() == WAVE_SURVIVAL_SAVE_VERSION;
+	if (survival && info.Get_Game_Type() != GAME_SKIRMISH) return(false);
+	LoadedSaveVersion = ExpectedGameVersion;
+	End_Wave_Survival();
+	if (survival) Capture_Wave_Skirmish_Options();
 	Session.Type = (GameType)info.Get_Game_Type();
 
 	Swizzler.Discard();
@@ -1149,6 +1164,10 @@ bool Load_Game(const char *file_name)
 	// can end an allocation are refused here; anything else still raises.
 	try {
 		res = Get_All(stream, false);
+		if (res && survival) {
+			Serialize_Wave_Survival(stream);
+			res = !stream.Was_Error() && stream.Offset() == stream.Size();
+		}
 	} catch (std::bad_alloc const &) {
 		DebugString("\t***** FAILED! (out of memory at %u of %u bytes)\n", stream.Offset(), stream.Size());
 	} catch (std::length_error const &) {
@@ -1160,6 +1179,7 @@ bool Load_Game(const char *file_name)
 		// What was loaded stays in the heaps until the next teardown, so the requests it
 		// registered must not be answered into it once the game that follows has moved on.
 		Swizzler.Discard();
+		End_Wave_Survival();
 		return(false);
 	}
 	if (stream.Offset() != stream.Size()) {
@@ -1173,6 +1193,8 @@ bool Load_Game(const char *file_name)
 	**	data loaded.
 	*/
 	Post_Load_Game();
+	if (survival) Options.GameSpeed = Session.Options.GameSpeed;
+	Resume_Wave_Survival();
 
 	// The next mission of a resumed campaign is played at the pair the save carries.
 	Session.CampaignDifficulty = Scen->Difficulty;

@@ -35,6 +35,7 @@
 
 #include "always.h"
 #include "chaos.h"
+#include "wavesurvival.h"
 #include "kane.h"
 
 #include "logic.h"
@@ -352,6 +353,7 @@ void LogicClass::AI(void)
 	LaserDrawClass::Update_All();
 	IonStormClass::AI();
 	V29ChaosClass::AI();
+	Update_Wave_Survival();
 	KaneQuotesClass::AI();
 	LightSourceClass::Process_Lighting(6);
 	EMPulseClass::Update_All();

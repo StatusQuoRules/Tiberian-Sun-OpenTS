@@ -130,6 +130,8 @@ and a save whose value differs from the running build's is not offered to the
 player. The format version moves only when the layout in this document
 changes; the internal version moves with every release.
 
+V34 Wave Survival uses its own internal version stamp, `0x57530101`. Its local skirmish payload ends with a Wave Survival record containing settings, the numbered wave, the next launch frame, the reinforcement house IDs, the survival autosave slot, and any pending waves. V34 reads the ordinary stamp as before and reads the Wave Survival stamp in its local save menu.
+
 ## What the reader refuses
 
 `SaveFileClass::Read` and `Read_Fields` answer one of:

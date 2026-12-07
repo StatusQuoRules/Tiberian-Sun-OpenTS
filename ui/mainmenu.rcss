@@ -8,7 +8,7 @@ body.nod-menu
 {
 	left: 6%;
 	top: 50%;
-	margin-top: -214.5dp;
+	margin-top: -215dp;
 	width: 247dp;
 	/* V32: 37dp taller for the Campaign Mods button. */
 	height: 429dp;
@@ -35,15 +35,16 @@ body.nod-menu
 	line-height: 27dp;
 }
 
-#campaign    { top: 70dp; }
-#missions    { top: 107dp; }
-#mods        { top: 144dp; }
-#load        { top: 181dp; }
-#multiplayer { top: 218dp; }
-#roam        { top: 255dp; }
-#intro       { top: 292dp; }
-#options     { top: 329dp; }
-#exit        { top: 366dp; }
+#campaign    { top: 73dp; }
+#missions    { top: 106dp; }
+#mods        { top: 139dp; }
+#load        { top: 172dp; }
+#multiplayer { top: 205dp; }
+#wavesurvival { top: 238dp; }
+#roam        { top: 271dp; }
+#intro       { top: 304dp; }
+#options     { top: 337dp; }
+#exit        { top: 370dp; }
 
 .roam-nod  { top: 70dp; }
 .roam-gdi  { top: 107dp; }

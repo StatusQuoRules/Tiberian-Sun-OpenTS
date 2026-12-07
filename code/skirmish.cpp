@@ -38,7 +38,7 @@
 /// out.
 /// </summary>
 /// <returns>bool; Did the player accept the settings and ask for the game to start?</returns>
-bool Skirmish_Mode_Dialog(void)
+bool Skirmish_Mode_Dialog(bool survival)
 {
 	int rc = -1;
 
@@ -48,7 +48,7 @@ bool Skirmish_Mode_Dialog(void)
 	Draw_Menu_Background();
 	Show_Mouse();
 
-	UISkirmishPresenterClass screen;
+	UISkirmishPresenterClass screen(survival);
 	screen.Refresh();
 
 	if (UI_Skirmish_Screen(screen).Outcome != UIResult::OUTCOME_FAILED_TO_OPEN) {

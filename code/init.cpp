@@ -167,6 +167,7 @@
 #include "session.h"
 #include "spawner.h"
 #include "side.h"
+#include "wavesurvival.h"
 #include "skirmish.h"
 #include "smudtype.h"
 #include "stimer.h"
@@ -913,6 +914,7 @@ bool Select_Game(bool )
 	Show_Mouse();
 
 restart:
+	if (End_Wave_Survival()) Session.Type = GAME_NORMAL;
 	MissionSelectScenario.clear();
 	gameloaded = false;
 	process = true;
@@ -1106,6 +1108,22 @@ restart:
 				/*
 				**	SEL_MULTIPLAYER_GAME: set 'Session.Type' to network play.
 				*/
+				case SEL_WAVE_SURVIVAL:
+					Session.Read_MultiPlayer_Settings();
+					Prepare_Side_Roster();
+					Session.Type = GAME_SKIRMISH;
+					Session.IsWDT = false;
+					Session.Suspended = 0;
+					Session.Read_Scenario_Descriptions();
+					if (Skirmish_Mode_Dialog(true)) {
+						Theme.Stop(true);
+						process = false;
+					} else {
+						Session.Type = GAME_NORMAL;
+						selection = SEL_NONE;
+					}
+					break;
+
 				case SEL_MULTIPLAYER_GAME: {
 						Session.Read_MultiPlayer_Settings();
 						Prepare_Side_Roster();
@@ -5322,9 +5340,9 @@ class QuickLoadCommandClass : public CommandClass
 				return;
 			}
 
-			AutosaveClass::KindType kind = Session.Type == GAME_NORMAL ? AutosaveClass::KindType::Campaign : AutosaveClass::KindType::Skirmish;
+			AutosaveClass::KindType const kind = Solo_Save_Kind();
 			SaveVersionInfo info;
-			if (!Get_Savefile_Info(Quick_Save_File_Name(kind).c_str(), &info) || info.Get_Internal_Version() != ExpectedGameVersion) {
+			if (!Get_Savefile_Info(Quick_Save_File_Name(kind).c_str(), &info) || !Is_Local_Save_Version(info.Get_Internal_Version())) {
 				SaveManager.Post_Save_Notice(TXT_NO_QUICKSAVE);
 				return;
 			}

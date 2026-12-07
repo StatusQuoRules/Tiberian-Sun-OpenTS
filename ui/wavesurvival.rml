@@ -1,0 +1,67 @@
+<rml>
+<head>
+	<title>Wave Survival</title>
+	<link type="text/rcss" href="optionsbase.rcss"/>
+	<link type="text/rcss" href="skirmish.rcss"/>
+	<link type="text/rcss" href="nod-theme.rcss"/>
+	<link type="text/rcss" href="wavesurvival.rcss"/>
+</head>
+<body class="nod-menu" data-model="wavesurvival" data-event-keydown="key()">
+	<div id="dialog" class="panel">
+		<div id="wave-title">Wave Survival</div>
+		<div class="wave-label" id="wave-speed-label">Game speed</div>
+		<select id="wave-speed" data-attr-value="gamespeed.value" data-event-change="wavechange('speed')">
+			<option value="0">Slowest</option><option value="1">Slower</option><option value="2">Slow</option>
+			<option value="3">Normal</option><option value="4">Fast</option><option value="5">Faster</option>
+			<option value="6">Fastest</option>
+		</select>
+		<div id="wave-mapname">{{ scenarioname }}</div>
+		<div id="wave-preview"><surface data-attr-src="preview"/></div>
+		<div class="button" id="wave-map" data-event-click="press('pickmap')">Choose map</div>
+
+		<div class="wave-label" id="wave-side-label">Your faction</div>
+		<select id="wave-side" data-attr-value="selectedside" data-event-change="chooseside()">
+			<option data-for="entry : sides" data-attr-value="it_index">{{ entry.name }}</option>
+		</select>
+		<div class="wave-label" id="wave-enemy-label">Enemy faction</div>
+		<select id="wave-enemy" data-attr-value="enemyfaction" data-event-change="wavechange('faction')">
+			<option value="0">GDI</option><option value="1">Nod</option><option value="2">Mixed</option>
+		</select>
+		<div class="wave-label" id="wave-prep-label">Preparation</div>
+		<select id="wave-prep" data-attr-value="prep" data-event-change="wavechange('prep')">
+			<option value="30">30 seconds</option><option value="60">1 minute</option>
+			<option value="180">3 minutes</option><option value="300">5 minutes</option><option value="600">10 minutes</option>
+		</select>
+		<div class="wave-label" id="wave-interval-label">Wave interval</div>
+		<select id="wave-interval" data-attr-value="interval" data-event-change="wavechange('interval')">
+			<option value="30">30 seconds</option><option value="60">1 minute</option>
+			<option value="120">2 minutes</option><option value="180">3 minutes</option>
+			<option value="300">5 minutes</option><option value="600">10 minutes</option>
+		</select>
+		<div class="wave-label" id="wave-units-label">First wave <span>{{ startunits.value }}</span></div>
+		<input class="slider" id="startunits" type="range" orientation="horizontal"
+			data-attr-value="startunits.value" data-event-change="move('startunits')"/>
+		<div class="wave-label" id="wave-increase-label">Increase <span>+{{ increase.value }}</span></div>
+		<input class="slider" id="increase" type="range" orientation="horizontal"
+			data-attr-value="increase.value" data-event-change="move('increase')"/>
+		<div class="wave-label" id="wave-credits-label">Starting credits</div>
+		<select id="wave-credits" data-attr-value="startingcredits" data-event-change="wavechange('startingcredits')">
+			<option value="5000">5,000</option><option value="7500">7,500</option><option value="10000">10,000</option>
+			<option value="15000">15,000</option><option value="25000">25,000</option><option value="50000">50,000</option>
+		</select>
+		<div class="check" id="wave-base" data-class-ticked="enemybase" data-event-click="wavebase()">Enemy AI base</div>
+
+		<div class="wave-label" id="chart-label">Reinforcements per wave</div>
+		<div id="wave-chart">
+			<div class="wave-col" data-for="entry : wavebars">
+				<div class="wave-count">{{ entry.units }}</div>
+				<div class="wave-bar" data-style-height="entry.height"></div>
+				<div class="wave-index">{{ entry.number }}</div>
+			</div>
+		</div>
+		<div class="button" id="wave-copy" data-event-click="copywave()">{{ copylabel }}</div>
+		<div class="button" id="wave-start" data-class-disabled="!canaccept" data-event-click="press('accept')">Start survival</div>
+		<div class="button" id="wave-back" data-event-click="press('cancel')">Back</div>
+	</div>
+</body>
+</rml>

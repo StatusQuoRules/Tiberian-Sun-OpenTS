@@ -59,6 +59,7 @@
 
 #include "always.h"
 #include "chaos.h"
+#include "wavesurvival.h"
 #include "kane.h"
 
 #include "scenario.h"
@@ -443,6 +444,7 @@ bool Start_Scenario(char const * name, bool briefing, CampaignType campaign)
 	HiddenSurface->Fill(0);
 	Update_Visible_Surface();
 
+	Initialize_Wave_Survival();
 	Scen->ElapsedTimer.Start();
 	SaveManager.Autosave.Schedule(Frame);
 
@@ -2099,6 +2101,10 @@ ScenarioState Read_Scenario_INI(CCINIClass const & ini, bool is_mapgen)
 	/*
 	**
 	*/
+	if (Is_Wave_Survival()) {
+		Scen->IsTibGrowth = true;
+		Scen->Special.IsTSpread = true;
+	}
 	VeinholeMonsterClass::Init_Vein_Growth_System(true);
 	TiberiumClass::Init_Tiberium_Growth_System();
 	TiberiumClass::Init_Tiberium_Spread_System();
@@ -2536,6 +2542,7 @@ void Assign_Houses(void)
 
 		housep->Control.TechLevel = BuildLevel;
 		housep->IsHuman = false;
+		Set_Wave_House(seatnum, housep);
 
 		housep->Init_Data(color, pref_house, Session.Options.Credits);
 		housep->Scheme = Session.Color_Index_To_Scheme(color);
@@ -2700,7 +2707,7 @@ static void Assign_Start_Positions(bool official)
 	int playing = 0;
 	for (int index = 0; index < Houses.Count(); index++) {
 		HouseClass * housep = Houses[index];
-		if (housep->IsObserver || housep->Class->IsMultiplayPassive) {
+		if (housep->IsObserver || housep->Class->IsMultiplayPassive || Is_Wave_Enemy(housep)) {
 			housep->SpawnWaypoint = -1;
 		} else {
 			playing++;
@@ -2760,7 +2767,7 @@ static void Assign_Start_Positions(bool official)
 
 	for (int index = 0; index < Houses.Count(); index++) {
 		HouseClass * housep = Houses[index];
-		if (housep->IsObserver || housep->Class->IsMultiplayPassive || housep->SpawnWaypoint >= 0) {
+		if (housep->IsObserver || housep->Class->IsMultiplayPassive || Is_Wave_Enemy(housep) || housep->SpawnWaypoint >= 0) {
 			continue;
 		}
 
@@ -2883,7 +2890,7 @@ static void Create_Units(bool official)
 	int wanted = 0;
 	for (int index = 0; index < Houses.Count(); index++) {
 		HouseClass * housep = Houses[index];
-		if (!housep->IsObserver && !housep->Class->IsMultiplayPassive && housep->SpawnWaypoint < 0) {
+		if (!housep->IsObserver && !housep->Class->IsMultiplayPassive && !Is_Wave_Enemy(housep) && housep->SpawnWaypoint < 0) {
 			wanted++;
 		}
 	}
@@ -2904,7 +2911,7 @@ static void Create_Units(bool official)
 		*/
 		HouseClass * hptr = Houses[house];
 
-		if (hptr->Class->IsMultiplayPassive || hptr->IsObserver) continue;
+		if (hptr->Class->IsMultiplayPassive || hptr->IsObserver || Is_Wave_Enemy(hptr)) continue;
 
 		DebugString("Generating units for house %d (%s)\n", (int)house, (char const *)hptr->Class->IniName);
 
@@ -2937,6 +2944,9 @@ static void Create_Units(bool official)
 			centroid = Scen->Get_Waypoint_Cell(hptr->SpawnWaypoint);
 		} else {
 			centroid = open_ground[next_open++];
+		}
+		if (Is_Wave_Survival() && hptr == PlayerPtr) {
+			centroid = Find_Wave_Survival_Start(centroid);
 		}
 		homes.Add(centroid);
 

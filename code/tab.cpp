@@ -36,6 +36,7 @@
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
 #include "always.h"
+#include "wavesurvival.h"
 
 #include "tab.h"
 
@@ -169,7 +170,15 @@ void TabClass::Draw_Credits_Tab(void)
 {
 	Draw_Shape(*SidebarSurface, *SidebarDrawer, TabShape, 2, Point2D(0, 0), SidebarSurface->Get_Rect());
 
-	if (Scen->MissionTimer.Is_Active()) {
+	if (Is_Wave_Survival()) {
+		char status[96];
+		Wave_Survival_Status(status, sizeof(status));
+		int const center = TacticalRect.Width / 2 + 50;
+		Rect const readout(center - 150, 0, 300, 14);
+		CompositeSurface->Fill_Rect(readout, TBLACK);
+		Fancy_Text_Print("%s", *CompositeSurface, CompositeSurface->Get_Rect(), Point2D(center, 0), ColorSchemes[0], TBLACK,
+			TextPrintType(TPF_METAL12 | TPF_CENTER | TPF_USE_GRAD_PAL), status);
+	} else if (Scen->MissionTimer.Is_Active()) {
 		bool light = ((int)Scen->MissionTimer < TICKS_PER_MINUTE * Rule->TimerWarning) || Map.FlasherTimer > 0;
 		Draw_Shape(*CompositeSurface, *SidebarDrawer, TabShape, /*light ? 4 :*/ 2, Point2D(TacticalRect.Width - TabShape->Get_Width(), 0), VisibleRect);
 

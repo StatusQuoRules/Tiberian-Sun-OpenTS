@@ -30,5 +30,6 @@ enum {
 	SEL_MISSION_SELECT = 100,
 	SEL_ROAM_NOD,
 	SEL_ROAM_GDI,
+	SEL_WAVE_SURVIVAL,
 	SEL_NONE = 11,						// placeholder default value
 };

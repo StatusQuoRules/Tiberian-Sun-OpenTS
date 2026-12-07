@@ -9,4 +9,4 @@
 
 #pragma once
 
-bool Skirmish_Mode_Dialog(void);
+bool Skirmish_Mode_Dialog(bool survival = false);

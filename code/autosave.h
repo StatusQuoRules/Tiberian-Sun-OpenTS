@@ -25,6 +25,7 @@ class AutosaveClass
 		enum class KindType {
 			Campaign,
 			Skirmish,
+			Survival,
 		};
 
 		// An interval of zero or less turns automatic saves off.
@@ -35,6 +36,8 @@ class AutosaveClass
 		void Seed_Slots(int campaign, int skirmish);
 		int Campaign_Slot(void) const {return(CampaignSlot);}
 		int Skirmish_Slot(void) const {return(SkirmishSlot);}
+		int Survival_Slot() const { return SurvivalSlot; }
+		void Seed_Survival_Slot(int slot) { SurvivalSlot = Held_Slot(slot); }
 
 		// Any completed save schedules from the frame it was written on, and drops an armed request.
 		void Schedule(int frame);
@@ -56,6 +59,7 @@ class AutosaveClass
 		bool IsArmed = false;
 		int CampaignSlot = 0;
 		int SkirmishSlot = 0;
+		int SurvivalSlot = 0;
 };
 
 // The file a quick save of one kind of game is written under and read back from.

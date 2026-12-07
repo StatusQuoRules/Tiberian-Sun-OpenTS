@@ -1,0 +1,85 @@
+#dialog
+{
+	position: absolute;
+	left: 50%;
+	top: 50%;
+	margin-left: -290dp;
+	margin-top: -204dp;
+	width: 580dp;
+	height: 408dp;
+}
+
+#wave-title
+{
+	position: absolute;
+	left: 22dp;
+	top: 13dp;
+	font-size: 25dp;
+	font-weight: bold;
+	color: #ff725d;
+}
+
+#wave-mapname, .wave-label, #dialog select, #dialog .slider
+{
+	position: absolute;
+	color: #e4e1d9;
+}
+
+#wave-speed-label { left: 332dp; top: 21dp; }
+#wave-speed { left: 420dp; top: 17dp; }
+#wave-mapname { left: 22dp; top: 54dp; width: 224dp; font-size: 13dp; }
+#wave-preview { position: absolute; left: 22dp; top: 75dp; width: 222dp; height: 118dp; border: 1dp #68605d; }
+#wave-preview surface { width: 220dp; height: 116dp; }
+#wave-map { left: 22dp; top: 201dp; width: 222dp; }
+
+.wave-label { font-size: 13dp; }
+.wave-label span { color: #aaf0b1; font-weight: bold; margin-left: 4dp; }
+#wave-side-label, #wave-prep-label, #wave-units-label, #wave-credits-label { left: 265dp; }
+#wave-enemy-label, #wave-interval-label, #wave-increase-label { left: 420dp; }
+#wave-side-label, #wave-enemy-label { top: 51dp; }
+#wave-prep-label, #wave-interval-label { top: 100dp; }
+#wave-units-label, #wave-increase-label { top: 149dp; }
+#wave-credits-label { top: 191dp; }
+#wave-side, #wave-prep, #startunits, #wave-credits { left: 265dp; }
+#wave-enemy, #wave-interval, #increase, #wave-base { left: 420dp; }
+#dialog select, #dialog .slider { width: 138dp; }
+
+body.nod-menu #dialog select
+{
+	box-sizing: border-box;
+	height: 21dp;
+	border: 1dp #8b4a42;
+	background-color: #160f10;
+}
+#dialog select selectvalue { width: auto; height: 19dp; line-height: 19dp; margin-right: 18dp; padding-left: 5dp; }
+#dialog select selectarrow { width: 17dp; height: 19dp; decorator: image(dnarrowr.pcx); }
+#dialog select selectbox { width: 134dp; border: 1dp #8b4a42; background-color: #160f10; }
+#dialog select option { height: 20dp; line-height: 20dp; padding-left: 5dp; }
+#dialog select option:hover, #dialog select option:checked { background-color: #602d28; }
+#wave-side, #wave-enemy { top: 69dp; }
+#wave-prep, #wave-interval { top: 118dp; }
+#startunits, #increase { top: 167dp; }
+#wave-credits, #wave-base { top: 209dp; }
+#wave-base { width: 138dp; }
+
+#chart-label { left: 22dp; top: 238dp; }
+#wave-chart
+{
+	position: absolute;
+	left: 22dp;
+	top: 255dp;
+	width: 535dp;
+	height: 96dp;
+	display: flex;
+	align-items: flex-end;
+	border-bottom: 1dp #5e4846;
+}
+.wave-col { width: 53.5dp; text-align: center; }
+.wave-count { display: block; color: #eee7df; font-size: 11dp; height: 15dp; }
+.wave-bar { display: block; width: 36dp; margin: 0 auto; background-color: #b95249; border-top: 1dp #df7b65; }
+.wave-index { display: block; color: #c6b7ac; font-size: 10dp; height: 15dp; padding-top: 2dp; }
+
+#wave-copy, #wave-start, #wave-back { top: 366dp; }
+#wave-copy { left: 22dp; width: 140dp; }
+#wave-start { left: 301dp; width: 156dp; }
+#wave-back { left: 467dp; width: 90dp; }

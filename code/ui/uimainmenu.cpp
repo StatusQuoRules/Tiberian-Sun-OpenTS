@@ -76,6 +76,7 @@ int UIMainMenuPresenterClass::Selection(void) const
 		case CHOICE_ROAM_NOD: return(SEL_ROAM_NOD);
 		case CHOICE_ROAM_GDI: return(SEL_ROAM_GDI);
 		case CHOICE_LOAD: return(SEL_LOAD_GAME);
+		case CHOICE_WAVE_SURVIVAL: return(SEL_WAVE_SURVIVAL);
 		case CHOICE_MULTIPLAYER: return(SEL_MULTIPLAYER_GAME);
 		case CHOICE_INTRO: return(SEL_INTRO);
 		case CHOICE_OPTIONS: return(SEL_OPTIONS);
@@ -153,6 +154,8 @@ void UIMainMenuPresenterClass::Execute(UIIntent const & intent)
 		Choice = CHOICE_LOAD;
 	} else if (intent.Action == UI_MAINMENU_MULTIPLAYER) {
 		Choice = CHOICE_MULTIPLAYER;
+	} else if (intent.Action == "wave-survival") {
+		Choice = CHOICE_WAVE_SURVIVAL;
 	} else if (intent.Action == UI_MAINMENU_INTRO) {
 		Choice = CHOICE_INTRO;
 	} else if (intent.Action == UI_MAINMENU_OPTIONS) {

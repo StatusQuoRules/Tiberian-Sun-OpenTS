@@ -10,6 +10,7 @@
 #include "always.h"
 
 #include "chaos.h"
+#include "wavesurvival.h"
 #include "kane.h"
 #include "dbgprint.h"
 
@@ -873,7 +874,7 @@ namespace {
 /// </summary>
 bool V29ChaosClass::Is_Active(void)
 {
-	if (Session.Type == GAME_SKIRMISH) return(true);
+	if (Session.Type == GAME_SKIRMISH) return(!Is_Wave_Survival());
 	if (Session.Type == GAME_NORMAL) {
 		Chaos_Options_Load();
 		return(ChaosOptions.Mods && ChaosOptions.Campaign > 0);

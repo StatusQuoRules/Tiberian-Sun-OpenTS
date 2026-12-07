@@ -58,7 +58,7 @@ bool AutosaveClass::Take_Armed(void)
 
 int AutosaveClass::Advance(KindType kind)
 {
-	int & slot = kind == KindType::Campaign ? CampaignSlot : SkirmishSlot;
+	int & slot = kind == KindType::Survival ? SurvivalSlot : kind == KindType::Campaign ? CampaignSlot : SkirmishSlot;
 	int written = slot;
 
 	slot = (slot + 1) % SLOT_COUNT;
@@ -72,7 +72,8 @@ int AutosaveClass::Advance(KindType kind)
 /// </summary>
 std::string AutosaveClass::File_Name(KindType kind, int slot)
 {
-	char const * prefix = kind == KindType::Campaign ? "AUTOSAVE" : "AUTOSAVE_SKIRMISH";
+	char const * prefix = kind == KindType::Survival ? "AUTOSAVE_SURVIVAL" :
+		kind == KindType::Campaign ? "AUTOSAVE" : "AUTOSAVE_SKIRMISH";
 
 	return(prefix + std::to_string(slot + 1) + ".SAV");
 }
@@ -86,6 +87,7 @@ int AutosaveClass::Held_Slot(int slot)
 
 std::string Quick_Save_File_Name(AutosaveClass::KindType kind)
 {
+	if (kind == AutosaveClass::KindType::Survival) return "QUICKSAVE_SURVIVAL.SAV";
 	return(kind == AutosaveClass::KindType::Campaign ? "QUICKSAVE.SAV" : "QUICKSAVE_SKIRMISH.SAV");
 }
 

@@ -63,3 +63,4 @@ bool Reconcile_Players(void);
 void Print_Heap_CRCs(FILE * fp);
 
 extern unsigned int ExpectedGameVersion;
+bool Is_Local_Save_Version(unsigned int version);

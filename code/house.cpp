@@ -152,6 +152,7 @@
 #include "factory.h"
 #include "globals.h"
 #include "goptions.h"
+#include "wavesurvival.h"
 #include "houstype.h"
 #include "incdec.h"
 #include "infantry.h"
@@ -1227,6 +1228,8 @@ FactoryClass *HouseClass::Factory_Producing_This(ObjectTypeClass const * object)
  *=============================================================================================*/
 void HouseClass::AI(void)
 {
+	if (Is_Wave_Enemy(this)) return;
+
 	//assert(Houses.ID(this) == ID);
 
 	if (RecalcPower) {

@@ -10,6 +10,8 @@
 #pragma once
 
 #include "autosave.h"
+
+AutosaveClass::KindType Solo_Save_Kind();
 #include "mpload.h"
 
 #include <string>

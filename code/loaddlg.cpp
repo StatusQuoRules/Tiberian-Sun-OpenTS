@@ -542,7 +542,7 @@ bool LoadOptionsClass::Read_File(FileEntryClass * fdata, WIN32_FIND_DATAA * ff)
 		return(false);
 	}
 
-	if (savever.Get_Internal_Version() != ExpectedGameVersion) {
+	if (!Is_Local_Save_Version(savever.Get_Internal_Version())) {
 		return(false);
 	}
 

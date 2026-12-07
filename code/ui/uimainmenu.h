@@ -41,6 +41,7 @@ class UIMainMenuPresenterClass : public UIPresenterClass
 			CHOICE_ROAM_GDI,
 			CHOICE_LOAD,
 			CHOICE_MULTIPLAYER,
+			CHOICE_WAVE_SURVIVAL,
 			CHOICE_INTRO,
 			CHOICE_OPTIONS,
 			CHOICE_EXIT,

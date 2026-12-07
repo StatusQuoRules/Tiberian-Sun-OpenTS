@@ -44,6 +44,8 @@
 #include "rules.h"
 #include "session.h"
 
+#include <RmlUi/Core/Core.h>
+#include <RmlUi/Core/SystemInterface.h>
 #include <RmlUi/Core/DataModelHandle.h>
 #include <RmlUi/Core/Elements/ElementFormControlInput.h>
 #include <RmlUi/Core/Event.h>
@@ -59,7 +61,8 @@
 enum { MP_MIN_MONEY = 2500 };
 
 
-UISkirmishPresenterClass::UISkirmishPresenterClass(void) :
+UISkirmishPresenterClass::UISkirmishPresenterClass(bool survival) :
+	Survival(survival),
 	Preview(UI_SKIRMISH_PREVIEW_SURFACE)
 {
 }
@@ -112,6 +115,18 @@ void UISkirmishPresenterClass::Refresh(void)
 
 	Chaos_Options_Load();
 	Chaos_From_Options();
+
+	if (Survival) {
+		int const nod = HouseTypeClass::From_Name("Nod");
+		int const gdi = HouseTypeClass::From_Name("GDI");
+		std::erase_if(Sides, [=](SideType const & side) {
+			return side.Country != nod && side.Country != gdi;
+		});
+		SelectedSide = !Sides.empty() && Sides[0].Country == nod ? 0 : 1;
+		SelectedColor = 1;
+		GameSpeed.Value = 3;
+		Update_Wave_Preview();
+	}
 
 	// The screen opens on the first scenario whatever the session was carrying.
 	Set_Scenario_Info_From_Index(0);
@@ -168,9 +183,11 @@ void UISkirmishPresenterClass::End(void)
 		MultiplayerMapPreview = NULL;
 	}
 
-	Chaos_To_Options();
-	Chaos_Options_Store();
-	Session.Write_MultiPlayer_Settings();
+	if (!Survival) {
+		Chaos_To_Options();
+		Chaos_Options_Store();
+		Session.Write_MultiPlayer_Settings();
+	}
 }
 
 
@@ -275,12 +292,67 @@ void UISkirmishPresenterClass::Run_Pending(void)
 /// The start position count is checked here rather than when the slider moved, because the
 /// map can change after it did.
 /// </summary>
+void UISkirmishPresenterClass::Update_Wave_Preview()
+{
+	WaveSettings.StartingUnits = StartingEnemies.Value;
+	WaveSettings.AdditionalUnits = WaveIncrease.Value;
+	WaveBars.clear();
+	for (int wave = 1; wave <= 10; ++wave) {
+		int const units = static_cast<int>(WaveSettings.Units_In_Wave(wave));
+		int const max = static_cast<int>(WaveSettings.Units_In_Wave(10));
+		WaveBars.push_back({wave, units, std::to_string(5 + units * 52 / max) + "dp"});
+	}
+	CopyLabel = "Copy settings";
+}
+
+
 void UISkirmishPresenterClass::Accept(void)
 {
 	CanAccept = false;
 
+	if (Survival) {
+		int const gdi = HouseTypeClass::From_Name("GDI");
+		int const nod = HouseTypeClass::From_Name("Nod");
+		if (gdi == HOUSE_NONE || nod == HOUSE_NONE || Sides.empty() || Session.Scenarios.Count() == 0) {
+			WWMessageBox().Process("Wave Survival requires a map and both playable sides.", TXT_OK);
+			CanAccept = true;
+			return;
+		}
+
+		WaveSettings.Faction = static_cast<WaveFaction>(EnemyFaction);
+		Start_Wave_Survival(WaveSettings);
+		Read_Identity();
+		int const wave_houses = Wave_Enemy_House_Count();
+		Session.Options.AIPlayers = wave_houses + WaveSettings.EnemyBase;
+		for (int seat = 0; seat < Session.Options.AIPlayers; ++seat) {
+			auto * enemy = new NodeNameType;
+			bool const use_nod = WaveSettings.Faction == WaveFaction::NOD ||
+				(WaveSettings.Faction == WaveFaction::MIXED && seat == 1);
+			enemy->Player.House = use_nod ? nod : gdi;
+			enemy->Player.Color = use_nod ? 1 : 0;
+			if (enemy->Player.Color == SelectedColor) enemy->Player.Color = use_nod ? 4 : 2;
+			enemy->Player.Handicap = DIFF_NORMAL;
+			for (int ally = 0; ally < Session.Options.AIPlayers; ++ally) {
+				if (seat != ally) enemy->Player.AlliesMask |= 1u << (ally + 1);
+			}
+			std::snprintf(enemy->Name, sizeof(enemy->Name), "%s %s", use_nod ? "Nod" : "GDI",
+				seat < wave_houses ? "Reinforcements" : "Base");
+			Session.Computers.Add(enemy);
+		}
+
+		UnitCount.Value = 1;
+		Credits.Value = WaveSettings.Credits;
+		TechLevel.Value = MPLAYER_BUILD_LEVEL_MAX;
+		AILevel.Value = DIFF_NORMAL;
+		AIPlayers.Value = Session.Options.AIPlayers;
+		Bases = ShortGame = true;
+		Crates = false;
+	}
+
+
+
 	int const waypoints = RandomMapWaypointCount(Session.Options.ScenarioIndex);
-	if (waypoints < AIPlayers.Value + 1) {
+	if (!Survival && waypoints < AIPlayers.Value + 1) {
 		char buffer[256];
 		std::snprintf(buffer, sizeof(buffer), Fetch_String(TXT_SCENARIO_TOO_SMALL), waypoints);
 		WWMessageBox().Process(buffer, TXT_OK);
@@ -316,8 +388,10 @@ void UISkirmishPresenterClass::Accept(void)
 	Session.Options.HarvTruce = false;
 	Session.Options.CrapEngineers = MultiEngineer;
 
-	Chaos_To_Options();
-	Chaos_Options_Store();
+	if (!Survival) {
+		Chaos_To_Options();
+		Chaos_Options_Store();
+	}
 
 	if (MultiplayerMapPreview != NULL) {
 		delete MultiplayerMapPreview;
@@ -345,6 +419,7 @@ void UISkirmishPresenterClass::Execute(UIIntent const & intent)
 	if (intent.Action == UI_SKIRMISH_SIDE) {
 		if (intent.Value >= 0 && intent.Value < (int)Sides.size()) {
 			SelectedSide = intent.Value;
+			if (Survival) SelectedColor = Sides[SelectedSide].Country == HouseTypeClass::From_Name("Nod") ? 1 : 0;
 		}
 		return;
 	}
@@ -358,6 +433,8 @@ void UISkirmishPresenterClass::Execute(UIIntent const & intent)
 
 	if (intent.Action == UI_SKIRMISH_SLIDER) {
 		SliderType * slider = NULL;
+		if (Survival && intent.Identity == "startunits") slider = &StartingEnemies;
+		if (Survival && intent.Identity == "increase") slider = &WaveIncrease;
 		if (intent.Identity == UI_SKIRMISH_UNITCOUNT) slider = &UnitCount;
 		else if (intent.Identity == UI_SKIRMISH_CREDITS) slider = &Credits;
 		else if (intent.Identity == UI_SKIRMISH_TECHLEVEL) slider = &TechLevel;
@@ -370,7 +447,26 @@ void UISkirmishPresenterClass::Execute(UIIntent const & intent)
 			if (value < slider->Minimum) value = slider->Minimum;
 			if (value > slider->Maximum) value = slider->Maximum;
 			slider->Value = value;
+			if (Survival) Update_Wave_Preview();
 		}
+		return;
+	}
+
+	if (Survival && intent.Action == "wave-setting") {
+		if (intent.Identity == "faction" && intent.Value >= 0 && intent.Value <= 2) {
+			EnemyFaction = intent.Value;
+		} else if (intent.Identity == "prep" && intent.Value >= 30 && intent.Value <= 600) {
+			WaveSettings.Preparation = intent.Value;
+		} else if (intent.Identity == "interval" && intent.Value >= 30 && intent.Value <= 600) {
+			WaveSettings.Interval = intent.Value;
+		} else if (intent.Identity == "startingcredits" && intent.Value >= 5000 && intent.Value <= 50000) {
+			WaveSettings.Credits = intent.Value;
+		} else if (intent.Identity == "speed" && intent.Value >= 0 && intent.Value <= 6) {
+			GameSpeed.Value = intent.Value;
+		} else if (intent.Identity == "enemybase") {
+			WaveSettings.EnemyBase = !WaveSettings.EnemyBase;
+		}
+		CopyLabel = "Copy settings";
 		return;
 	}
 
@@ -463,7 +559,7 @@ void UISkirmishPresenterClass::Execute(UIIntent const & intent)
 	}
 
 	if (intent.Action == UI_SKIRMISH_CANCEL) {
-		Read_Identity();
+		if (!Survival) Read_Identity();
 		Outcome = false;
 
 		UIResult result;
@@ -498,7 +594,7 @@ class SkirmishViewClass : public UIRmlViewClass
 		};
 
 		SkirmishViewClass(UISkirmishPresenterClass & presenter) :
-			UIRmlViewClass(presenter, "skirmish.rml"),
+			UIRmlViewClass(presenter, presenter.Survival ? "wavesurvival.rml" : "skirmish.rml"),
 			Screen(presenter)
 		{
 			UI_Register_Surface(Screen.Preview.c_str(), &Picture);
@@ -584,6 +680,8 @@ void SkirmishViewClass::Settle(void)
 	Set_Range("ailevel", Screen.AILevel);
 	Set_Range("aiplayers", Screen.AIPlayers);
 	Set_Range("gamespeed", Screen.GameSpeed);
+	Set_Range("startunits", Screen.StartingEnemies);
+	Set_Range("increase", Screen.WaveIncrease);
 
 	Settled = true;
 }
@@ -604,6 +702,9 @@ void SkirmishViewClass::Move(char const * which, int value)
 	else if (which == UI_SKIRMISH_AILEVEL) held = &Screen.AILevel;
 	else if (which == UI_SKIRMISH_AIPLAYERS) held = &Screen.AIPlayers;
 	else if (which == UI_SKIRMISH_GAMESPEED) held = &Screen.GameSpeed;
+
+	if (Screen.Survival && std::strcmp(which, "startunits") == 0) held = &Screen.StartingEnemies;
+	if (Screen.Survival && std::strcmp(which, "increase") == 0) held = &Screen.WaveIncrease;
 
 	if (held == NULL || held->Value == value) {
 		return;
@@ -705,6 +806,50 @@ void SkirmishViewClass::Bind(Rml::DataModelConstructor & model)
 	model.Bind("preview", &Screen.Preview);
 	model.Bind("canaccept", &Screen.CanAccept);
 
+	if (Screen.Survival) {
+		if (auto bar = model.RegisterStruct<UISkirmishPresenterClass::WaveBar>()) {
+			bar.RegisterMember("number", &UISkirmishPresenterClass::WaveBar::Number);
+			bar.RegisterMember("units", &UISkirmishPresenterClass::WaveBar::Units);
+			bar.RegisterMember("height", &UISkirmishPresenterClass::WaveBar::Height);
+		}
+		model.RegisterArray<std::vector<UISkirmishPresenterClass::WaveBar>>();
+		model.Bind("wavebars", &Screen.WaveBars);
+		model.Bind("enemyfaction", &Screen.EnemyFaction);
+		model.Bind("prep", &Screen.WaveSettings.Preparation);
+		model.Bind("interval", &Screen.WaveSettings.Interval);
+		model.Bind("startingcredits", &Screen.WaveSettings.Credits);
+		model.Bind("startunits", &Screen.StartingEnemies);
+		model.Bind("increase", &Screen.WaveIncrease);
+		model.Bind("enemybase", &Screen.WaveSettings.EnemyBase);
+		model.Bind("copylabel", &Screen.CopyLabel);
+
+		model.BindEventCallback("wavechange",
+			[this](Rml::DataModelHandle, Rml::Event & event, Rml::VariantList const & args) {
+				if (!Settled || args.empty()) return;
+				int const value = event.GetParameter<int>("value", -1);
+				Screen.Queue(UIIntent{"wave-setting", args[0].Get<Rml::String>(), value});
+			});
+		model.BindEventCallback("wavebase",
+			[this](Rml::DataModelHandle, Rml::Event &, Rml::VariantList const &) {
+				Screen.Queue(UIIntent{"wave-setting", "enemybase", 0});
+			});
+		model.BindEventCallback("copywave",
+			[this](Rml::DataModelHandle, Rml::Event &, Rml::VariantList const &) {
+				char const * factions[] = {"GDI", "Nod", "Mixed"};
+				char const * speeds[] = {"Slowest", "Slower", "Slow", "Normal", "Fast", "Faster", "Fastest"};
+				auto const & settings = Screen.WaveSettings;
+				char buffer[512];
+				std::snprintf(buffer, sizeof(buffer),
+					"Wave Survival | Map: %s | Player: %s | Enemies: %s | Prep: %ds | Interval: %ds | "
+					"Wave 1: %d units | Increase: +%d | Credits: %d | AI base: %s | Speed: %s",
+					Screen.ScenarioName.c_str(), Screen.Sides[Screen.SelectedSide].Name.c_str(),
+					factions[Screen.EnemyFaction], settings.Preparation, settings.Interval,
+					settings.StartingUnits, settings.AdditionalUnits, settings.Credits, settings.EnemyBase ? "On" : "Off", speeds[Screen.GameSpeed.Value]);
+				Rml::GetSystemInterface()->SetClipboardText(buffer);
+				Screen.CopyLabel = "Copied";
+			});
+	}
+
 	// The field is bound one way, so a value the model already holds is never queued back
 	// as a change the player did not type.
 	model.BindEventCallback("rename",
@@ -743,6 +888,8 @@ void SkirmishViewClass::Bind(Rml::DataModelConstructor & model)
 			else if (which == UI_SKIRMISH_AILEVEL) Move(UI_SKIRMISH_AILEVEL, value);
 			else if (which == UI_SKIRMISH_AIPLAYERS) Move(UI_SKIRMISH_AIPLAYERS, value);
 			else if (which == UI_SKIRMISH_GAMESPEED) Move(UI_SKIRMISH_GAMESPEED, value);
+			else if (which == "startunits") Move("startunits", value);
+			else if (which == "increase") Move("increase", value);
 		});
 
 	// A check box is a class plus a click that queues a toggle, not a two-way bound control.
@@ -795,6 +942,11 @@ void SkirmishViewClass::Sync(void)
 	}
 	Model.DirtyVariable("scenarioname");
 	Model.DirtyVariable("canaccept");
+	if (Screen.Survival) {
+		for (char const * name : {"wavebars", "startunits", "increase", "enemybase", "copylabel"}) {
+			Model.DirtyVariable(name);
+		}
+	}
 
 	// The picture is redrawn where it changed, not every pass, so the element uploads once
 	// per map rather than once per present.

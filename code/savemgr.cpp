@@ -40,6 +40,7 @@
 #include "session.h"
 #include "spawner.h"
 #include "stimer.h"
+#include "wavesurvival.h"
 #include "wsproto.h"
 
 #include "dialog.hh"
@@ -50,8 +51,9 @@
 #include <vector>
 
 
-static AutosaveClass::KindType Single_Player_Kind(void)
+AutosaveClass::KindType Solo_Save_Kind()
 {
+	if (Is_Wave_Survival()) return AutosaveClass::KindType::Survival;
 	return(Session.Type == GAME_NORMAL ? AutosaveClass::KindType::Campaign : AutosaveClass::KindType::Skirmish);
 }
 
@@ -274,7 +276,7 @@ void SaveManagerClass::Autosave_Service(void)
 		Autosave.Schedule(Frame);
 
 		if (single) {
-			AutosaveClass::KindType kind = Single_Player_Kind();
+			AutosaveClass::KindType kind = Solo_Save_Kind();
 			int slot = Autosave.Advance(kind);
 
 			char buffer[512];
@@ -321,7 +323,7 @@ void SaveManagerClass::Quick_Save_Service(void)
 
 	bool const box = UI_Wait_Box_Open(Fetch_String(TXT_SAVING_GAME), NULL, NULL);
 	Keyboard->Clear();
-	Request_Save_Game(Quick_Save_File_Name(Single_Player_Kind()).c_str(), description, false,
+	Request_Save_Game(Quick_Save_File_Name(Solo_Save_Kind()).c_str(), description, false,
 		NoticeType::Requested);
 	if (box) {
 		Keyboard->Clear();

@@ -14,6 +14,7 @@
 #pragma once
 
 #include "uiscreen.h"
+#include "wavesurvival.h"
 
 #include <string>
 #include <vector>
@@ -94,7 +95,7 @@ class UISkirmishPresenterClass : public UIPresenterClass
 			int Country = 0;
 		};
 
-		UISkirmishPresenterClass(void);
+		explicit UISkirmishPresenterClass(bool survival = false);
 
 		virtual void Execute(UIIntent const & intent) override;
 		virtual void Refresh(void) override;
@@ -113,6 +114,21 @@ class UISkirmishPresenterClass : public UIPresenterClass
 		/*
 		**	The view-model.
 		*/
+		struct WaveBar {
+			int Number;
+			int Units;
+			std::string Height;
+		};
+
+		bool const Survival;
+		WaveSurvivalSettings WaveSettings;
+		int EnemyFaction = 0;
+		SliderType StartingEnemies{10, 1, 50, 1};
+		SliderType WaveIncrease{5, 1, 25, 1};
+		std::vector<WaveBar> WaveBars;
+		std::string CopyLabel = "Copy settings";
+
+		void Update_Wave_Preview();
 		std::string Handle;
 
 		std::vector<SideType> Sides;

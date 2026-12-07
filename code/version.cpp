@@ -528,7 +528,7 @@ char const * Version_Name(void)
 		// No version resource outside Windows, so the generated build stamp answers instead.
 		(void)size; (void)block; (void)translate_len; (void)handle; (void)translate;
 		(void)query; (void)filename;
-		snprintf(buffer, sizeof(buffer), "33 SUPER INSANE KANE (%s)", OPENTS_VERSION_DISPLAY);
+		snprintf(buffer, sizeof(buffer), "34 SUPER INSANE KANE (%s)", OPENTS_VERSION_DISPLAY);
 		buffer[sizeof(buffer) - 1] = '\0';
 #else
 		if (Program_File_Name(filename, sizeof(filename))) {

@@ -34,6 +34,7 @@
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
 #include "always.h"
+#include "wavesurvival.h"
 
 #include "credits.h"
 
@@ -235,7 +236,7 @@ void CreditClass::AI(bool forced)
 	*/
 	Credits = std::max(Credits, 0);
 
-	if (Scen->MissionTimer.Is_Active() || Scen->MissionTimer) {
+	if (Is_Wave_Survival() || Scen->MissionTimer.Is_Active() || Scen->MissionTimer) {
 		IsToRedraw = true;
 		Map.Flag_To_Redraw();
 	}

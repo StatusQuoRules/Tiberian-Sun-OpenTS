@@ -66,6 +66,7 @@
 #include <system_error>
 
 #include "always.h"
+#include "wavesurvival.h"
 
 #include "conquer.h"
 
@@ -198,7 +199,7 @@ void Special_Dialog(void)
 void Ingame_Menu_Dialog(void)
 {
 	if (SpecialDialog != SDLG_NONE) {
-		if (Session.Type != GAME_NORMAL) {
+		if (Session.Type != GAME_NORMAL && !Is_Wave_Survival()) {
 			if (PlayerPtr->IsToLose || PlayerPtr->IsToWin || PlayerPtr->IsToDie) {
 				SpecialDialog = SDLG_NONE;
 				return;
@@ -238,7 +239,7 @@ void Ingame_Menu_Dialog(void)
 
 				case SDLG_QUICKLOAD:
 					{
-						AutosaveClass::KindType kind = Session.Type == GAME_NORMAL ? AutosaveClass::KindType::Campaign : AutosaveClass::KindType::Skirmish;
+						AutosaveClass::KindType const kind = Solo_Save_Kind();
 						if (LoadOptionsClass().Load_File(Quick_Save_File_Name(kind).c_str())) {
 							Keyboard->Clear();
 							IgnoreInput = Scen->IsInputLocked;
