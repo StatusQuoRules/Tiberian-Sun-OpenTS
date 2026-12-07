@@ -11,4 +11,4 @@
 
 #include "_tooltip.h"
 
-UIToolTip * ToolTips;
+CCToolTip * ToolTips;

@@ -62,6 +62,9 @@
  *   Is_Aftermath_Installed -- Function to determine the availability of the AM expansion.
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
+#include <filesystem>
+#include <system_error>
+
 #include "always.h"
 
 #include "conquer.h"
@@ -76,9 +79,8 @@
 #include "_theater.h"
 #include "_tooltip.h"
 #include "_wsproto.h"
-#include "airctype.h"
 #include "autosave.h"
-#include "builtype.h"
+#include "cctooltip.h"
 #include "chat.h"
 #include "data.h"
 #include "dbgprint.h"
@@ -89,9 +91,7 @@
 #include "globals.h"
 #include "houstype.h"
 #include "incdec.h"
-#include "infatype.h"
 #include "init.h"
-#include "ion.h"
 #include "ipxmgr.h"
 #include "keyboard.h"
 #include "language/language.h"
@@ -107,22 +107,21 @@
 #include "netdlg2.h"
 #include "netglobal.h"
 #include "netshare.h"
+#include "options.h"
 #include "progress.h"
 #include "queue.h"
 #include "rules.h"
 #include "savemgr.h"
 #include "scenario.h"
-#include "sdl/sdlwindow.h"
 #include "session.h"
+#include "ui/uishell.h"
 #include "sidebar.h"
 #include "sounddlg.h"
 #include "stats.h"
 #include "surface.h"
 #include "tactical.h"
+#include "gscreen.h"
 #include "theme.h"
-#include "ui/screens/diplomacy/uidiplomacy.h"
-#include "uitooltip.h"
-#include "unittype.h"
 #include "voc.h"
 #include "vox.h"
 #include "wsproto.h"
@@ -131,7 +130,6 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -139,10 +137,11 @@
 #include <direct.h>
 #include <dos.h>
 #include <fcntl.h>
+#ifdef _WIN32
 #include <io.h>
+#endif
 #include <share.h>
 #include <span>
-#include <thread>
 
 
 /****************************************
@@ -214,7 +213,6 @@ void Ingame_Menu_Dialog(void)
 			}
 		}
 
-		UI_Diplomacy_Close();
 		Pause_Scenario();
 
 
@@ -283,12 +281,18 @@ void Ingame_Menu_Dialog(void)
 
 				case SDLG_ABORT:
 					switch (Abort_Dialog()) {
-						case UI_ABORT_QUIT:
+
+						/// cancel
+						case 1:
 							Queue_Exit();
 							SpecialDialog = SDLG_NONE;
 							break;
 
-						case UI_ABORT_RESTART:
+						case 2:
+							break;
+
+						// abort
+						case 3:
 							if (Session.Type == GAME_NORMAL) {
 								PlayerRestarts = true;
 							} else {
@@ -297,8 +301,6 @@ void Ingame_Menu_Dialog(void)
 							}
 							break;
 
-						case UI_ABORT_CONTINUE:
-							break;
 					}
 					SpecialDialog = SDLG_NONE;
 					break;
@@ -359,7 +361,23 @@ void Main_Game(int argc, char * argv[])
 	int ret = Init_Game(argc, argv);
 	if (ret) {
 		if (ret < 0) {
-			Main_Window_Error_Box(Fetch_String(TXT_SHORT_TITLE), Fetch_String(TXT_INITGAME_FAILED));
+#ifdef _WIN32
+			MSGBOXPARAMS params;
+			params.cbSize = sizeof(MSGBOXPARAMS);
+			params.hwndOwner = MainWindow;
+			params.hInstance = ProgramInstance;
+			params.lpszText = Fetch_String(TXT_INITGAME_FAILED);
+			params.lpszCaption = Fetch_String(TXT_SHORT_TITLE);
+			params.dwStyle = (MB_OK | MB_ICONSTOP | MB_SETFOREGROUND | MB_TOPMOST);
+			params.lpszIcon = NULL;
+			params.dwContextHelpId = NULL;
+			params.lpfnMsgBoxCallback = NULL;
+			params.dwLanguageId = MAKELANGID(LANG_NEUTRAL, SUBLANG_DEFAULT);
+			MessageBoxIndirect(&params);
+#else
+			// No host message box yet, so the failure is reported where the launch happened.
+			fprintf(stderr, "%s: %s\n", Fetch_String(TXT_SHORT_TITLE), Fetch_String(TXT_INITGAME_FAILED));
+#endif
 		}
 		return;
 	}
@@ -410,8 +428,6 @@ void Main_Game(int argc, char * argv[])
 		SpecialDialog = SDLG_NONE;
 		_special_dialog_flag = true;
 
-		GameLoopActive = true;
-
 #ifdef _DEBUG
 		/*
 		**	Scenario-editor version of main-loop processing
@@ -456,10 +472,7 @@ void Main_Game(int argc, char * argv[])
 			Ingame_Menu_Dialog();
 		}
 #endif
-		GameLoopActive = false;
-
 		Stop_Ingame_Movie();
-		IonStormClass::Stop_Audio();
 
 		if (ToolTips != NULL) {
 			ToolTips->Activate(false);
@@ -467,6 +480,7 @@ void Main_Game(int argc, char * argv[])
 		Hide_Mouse();
 		ScenarioActive = false;
 		TacticalActive = false;
+		Restore_Battlefield_View();
 
 		DebugString("Game loop finished. Average FPS = %d\n", SecondsPassed ? TotalFrames / SecondsPassed : 0);
 
@@ -474,8 +488,6 @@ void Main_Game(int argc, char * argv[])
 
 		//VisiblePage.Clear();
 		Title_Screen_Restore(true);
-
-		Prep_For_No_Side();
 
 		// Un-initialize whatever needs it, for each game played. The network is shut
 		// down rather than left running, so that the next game starts from a fresh
@@ -531,19 +543,30 @@ void Main_Game(int argc, char * argv[])
 void Call_Back(void)
 {
 	/*
+	 * Overlay maintenance. This and Main_Loop are the shell's service points, so a screen
+	 * outside a game -- a menu, a dialog driver, a loading wait -- keeps its documents
+	 * laid out and animating without a loop of its own.
+	 */
+	UI_Tick();
+
+	/*
 	**	Music and speech maintenance
 	*/
-	if (AudioEngine.Is_Available() && GameInFocus == true) {
+	if (AudioEngine.Is_Available() && (GameInFocus || Options.SimulateWhileUnfocused)) {
 		AudioEngine.Sound_Callback();
-		Sound_Effect_AI();
+		if (GameInFocus) {
+			Sound_Effect_AI();
+		}
 		Theme.AI();
-		Speak_AI();
+		if (GameInFocus) {
+			Speak_AI();
+		}
 	}
 
 	/*
 	 * Network game maintenance.
 	 */
-	if (Session.Is_Network_Game()) {
+	if (Session.Type == GAME_IPX || Session.Type == GAME_INTERNET) {
 		IPX_Call_Back();
 	}
 }
@@ -621,7 +644,6 @@ static NetGlobal::ValidationContext Global_Validation_Context(NodeNameType const
 		context.SenderIsMember = true;
 		context.SenderPlayerID = sender->Player.ID;
 		context.SenderPlayerColor = sender->Player.Color;
-		context.ColorCount = Session.Color_Count();
 	}
 	context.MasterPlayerID = Session.Master_Player_ID();
 	return(context);
@@ -650,7 +672,7 @@ void IPX_Call_Back(void)
 	if (!Session.NetOpen) {
 		while (Ipx.Get_Global_Message (&Session.GPacket, sizeof(Session.GPacket), &Session.GPacketlen, &Session.GAddress, &Session.GProductID)) {
 
-			if (Session.GProductID == IPXGlobalConnClass::OPENTS) {
+			if (Session.GProductID == IPXGlobalConnClass::COMMAND_AND_CONQUER2) {
 				int sender_index = -1;
 				NetGlobal::DecodeError resolution_error = NetGlobal::DecodeError::SENDER_NOT_MEMBER;
 				NodeNameType * sender = Session_Member_From_Address(Session.GAddress, sender_index, resolution_error);
@@ -961,7 +983,7 @@ bool Map_Edit_Loop(void)
 	Call_Back();								// maintains Theme.AI() for music
 //	Color_Cycle();
 
-	std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	Sleep(1);
 
 	return(!GameActive);
 }
@@ -990,7 +1012,7 @@ static void Resize_Tactical_View(bool flag)
 		Rect view(0, 0, Options.ScreenWidth, Options.ScreenHeight);
 		Map.Set_View_Dimensions(view);
 
-		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		Sleep(2);
 
 	} else {
 
@@ -1003,7 +1025,7 @@ static void Resize_Tactical_View(bool flag)
 		Rect view(0, _tab_height, Options.ScreenWidth-_sidebar_width, Options.ScreenHeight-_tab_height);
 		Map.Set_View_Dimensions(view);
 
-		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+		Sleep(2);
 	}
 }
 
@@ -1160,28 +1182,28 @@ TechnoTypeClass const * Fetch_Techno_Type(RTTIType type, int id)
 		case RTTI_UNITTYPE:
 		case RTTI_UNIT:
 			if (id >= 0 && id < UnitTypes.Count()) {
-				return(UnitTypes[id]);
+				return(TechnoTypeClass *)(UnitTypes[id]);
 			}
 			break;
 
 		case RTTI_BUILDINGTYPE:
 		case RTTI_BUILDING:
 			if (id >= 0 && id < BuildingTypes.Count()) {
-				return(BuildingTypes[id]);
+				return(TechnoTypeClass *)(BuildingTypes[id]);
 			}
 			break;
 
 		case RTTI_INFANTRYTYPE:
 		case RTTI_INFANTRY:
 			if (id >= 0 && id < InfantryTypes.Count()) {
-				return(InfantryTypes[id]);
+				return(TechnoTypeClass *)(InfantryTypes[id]);
 			}
 			break;
 
 		case RTTI_AIRCRAFTTYPE:
 		case RTTI_AIRCRAFT:
 			if (id >= 0 && id < AircraftTypes.Count()) {
-				return(AircraftTypes[id]);
+				return(TechnoTypeClass *)(AircraftTypes[id]);
 			}
 			break;
 
@@ -1204,25 +1226,26 @@ TechnoTypeClass const * Fetch_Techno_Type(RTTIType type, int id)
  *=========================================================================*/
 unsigned int Disk_Space_Available(void)
 {
-	ULARGE_INTEGER freebytecount;		// Free bytes on disk available to caller (caller may not have access to entire disk).
-
 	DebugString("Checking available disk space\n");
 
 	/*
 	 * Measured where the game's saved games will actually go, which is not the current
 	 * directory once a player has one of their own.
 	 */
-	std::string const user_directory = User_File_Write_Name("");
-	LPCTSTR const disk = user_directory.empty() ? NULL : user_directory.c_str();
+	std::string user_directory = User_File_Write_Name("");
+	if (user_directory.empty()) {
+		user_directory = ".";
+	}
 
-	if (!GetDiskFreeSpaceEx(disk, &freebytecount, NULL, NULL)) {
-		DWORD const error = GetLastError();
-		DebugString("GetDiskFreeSpaceEx failed with error code %d - %s\n", error, Last_Error_Text(error));
+	std::error_code error;
+	std::filesystem::space_info const space = std::filesystem::space(user_directory, error);
+	if (error) {
+		DebugString("Free disk space unreadable - %s\n", error.message().c_str());
 		return(0);
 	}
 
 	// The kilobyte count saturates rather than wrapping.
-	unsigned int const diskspace = (unsigned int)std::min<ULONGLONG>(freebytecount.QuadPart / 1024, UINT_MAX);
+	unsigned int const diskspace = (unsigned int)std::min<unsigned long long>((unsigned long long)space.available / 1024, UINT_MAX);
 	DebugString("Free disk space is %u Mb\n", diskspace / 1024);
 	return(diskspace);
 }

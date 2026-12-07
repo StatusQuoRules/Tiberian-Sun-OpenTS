@@ -1,24 +1,6 @@
 # Removed settings live here only after source history establishes their removal.
 # They remain searchable and directly addressable, but active indexes omit them.
 - type: command
-  id: ToggleRadar
-  route: /commands/toggleradar/
-  search_aliases:
-    - Radar Toggle
-  summary: Switched the radar pane between the radar map and a list of player names and kills. The list moved to the diplomacy panel, and a ToggleRadar binding in KEYBOARD.INI now binds Diplomacy.
-  replacement:
-    type: command
-    id: Diplomacy
-- type: command
-  id: fixed:map-zoom
-  route: /commands/fixed-map-zoom/
-  search_aliases:
-    - Map zoom
-  summary: Tab switched the radar pane between the radar map and a list of player names and kills when no command was bound to it. The list moved to the diplomacy panel.
-  replacement:
-    type: command
-    id: Diplomacy
-- type: command
   id: fixed:cancel-modem-operation
   route: /commands/fixed-cancel-modem-operation/
   search_aliases:
@@ -34,25 +16,6 @@
   replacement:
     type: format
     id: opents-ini
-- type: command
-  id: launch:height-480
-  route: /using/command-line/height-480/
-  search_aliases:
-    - 480-pixel width
-    - "-480"
-  summary: Set the initial screen width to 480 pixels. The resolution option reads -480 the same way.
-  replacement:
-    type: command
-    id: launch:resolution
-- type: command
-  id: fixed:dismiss-mission-restatement
-  route: /commands/fixed-dismiss-mission-restatement/
-  search_aliases:
-    - Dismiss mission restatement
-  summary: Space or Escape showed the objectives screen's next page or closed it. The screen's keys are now described with the briefing movie.
-  replacement:
-    type: key
-    id: Brief
 - type: key
   id: ModemName
   route: /keys/modemname/

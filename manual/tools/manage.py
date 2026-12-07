@@ -8,6 +8,7 @@ the installed Python toolchain.
 import argparse
 import copy
 import os
+from pathlib import Path
 import sys
 import tempfile
 import time
@@ -15,6 +16,11 @@ import time
 import contributor
 from extraction_history import historical_corrections
 
+
+ROOT = Path(__file__).resolve().parents[2]
+MANUAL = ROOT / "manual"
+DATA = MANUAL / "data"
+SITE = MANUAL / "site"
 
 _ENGINE = None
 
@@ -32,6 +38,10 @@ def _engine():
 
 def __getattr__(name):
     return getattr(_engine(), name)
+
+
+def generator_runner(script, arguments, output):
+    return _engine().generator_runner(script, arguments, output)
 
 
 def generate_files(directory, runner=None):
@@ -58,6 +68,10 @@ def drift_errors(generated, data_directory=None):
     core = _engine()
     return core.drift_errors(
         generated, core.DATA if data_directory is None else data_directory)
+
+
+def load_base(reference=None):
+    return _engine().load_base(reference)
 
 
 def _attach_extraction_history(core, reference, base, current_keys):
@@ -199,15 +213,12 @@ def command_check(arguments):
         return 1
 
     try:
-        core.run_site_checks(build=not arguments.skip_build)
+        core.run_site_checks()
     except core.ManualCommandError as error:
         print(f"ACTION REQUIRED\n  - {error}")
         return 1
     print(f"TIMING   gate total: {time.perf_counter() - started:.1f}s")
-    if arguments.skip_build:
-        print("VERIFIED manual check without the site build and built-page checks")
-    else:
-        print("VERIFIED complete manual check")
+    print("VERIFIED complete manual check")
     return 0
 
 
@@ -224,12 +235,6 @@ def parser():
         command.add_argument(
             "--base-ref",
             help="Git revision to compare against (defaults to HEAD)")
-        if name == "check":
-            command.add_argument(
-                "--skip-build",
-                action="store_true",
-                help="skip the site build and the render, search and link "
-                     "checks that read it")
     contributor.add_parsers(commands)
     return result
 
@@ -244,11 +249,19 @@ def main():
         return contributor.command_scaffold(arguments)
     if arguments.command == "release-notes":
         return contributor.command_release_notes(arguments)
-    if arguments.command == "update":
-        return command_update(arguments)
-    if arguments.command == "serve":
-        return command_update(arguments, serve=True)
-    return command_check(arguments)
+
+    try:
+        if arguments.command == "update":
+            return command_update(arguments)
+        if arguments.command == "serve":
+            return command_update(arguments, serve=True)
+        return command_check(arguments)
+    except Exception as error:
+        core = _ENGINE
+        if core is not None and isinstance(error, core.ManualCommandError):
+            print(f"ACTION REQUIRED\n  - {error}")
+            return 1
+        raise
 
 
 if __name__ == "__main__":

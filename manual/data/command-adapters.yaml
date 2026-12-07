@@ -8,6 +8,15 @@ fixed_controls:
     availability: &all { builds: [release, debug] }
     sites:
       - { file: code/mainloop.cpp, function: Keyboard_Process, expression: KN_SPACE }
+  - id: fixed:map-zoom
+    title: Map zoom
+    description: Toggles the tactical map zoom mode.
+    audience: player
+    bindings: [Tab]
+    context: In-game
+    availability: *all
+    sites:
+      - { file: code/mainloop.cpp, function: Keyboard_Process, expression: KN_TAB }
   - id: fixed:multiplayer-message
     title: Multiplayer message recipient
     description: Starts a private message to one connection, or a message to everyone.
@@ -224,7 +233,7 @@ fixed_controls:
     context: Classic main menu
     availability: *all
     sites:
-      - { file: code/init.cpp, function: Main_Menu_Keys, expression: KN_V+KN_CTRL_BIT }
+      - { file: code/ui/uimainmenu.cpp, function: BindEventCallback, expression: KI_V }
   - id: fixed:main-menu-credits
     title: Open credits
     description: Opens the credits from the classic main menu.
@@ -233,7 +242,7 @@ fixed_controls:
     context: Classic main menu
     availability: *all
     sites:
-      - { file: code/init.cpp, function: Main_Menu_Keys, expression: VK_C+KN_CTRL_BIT+KN_ALT_BIT }
+      - { file: code/ui/uimainmenu.cpp, function: BindEventCallback, expression: KI_C }
   - id: fixed:skip-credits
     title: Exit credits
     description: Stops the credits and returns to the menu.
@@ -243,6 +252,16 @@ fixed_controls:
     availability: *all
     sites:
       - { file: code/egos.cpp, function: Show_Who_Was_Responsible, expression: KN_ESC }
+  - id: fixed:dismiss-mission-restatement
+    title: Dismiss mission restatement
+    description: Closes the current mission-restatement page without selecting its video button.
+    audience: player
+    bindings: [Space, Escape]
+    context: Mission restatement
+    availability: *all
+    sites:
+      - { file: code/restate.cpp, function: RestateMission::User_Input, expression: KN_SPACE }
+      - { file: code/restate.cpp, function: RestateMission::User_Input, expression: KN_ESC }
   - id: fixed:skip-vqa
     title: Skip video
     description: Stops a VQA when the caller permits user breakout; in a game against other machines it casts this machine's vote to stop it.
@@ -261,15 +280,6 @@ fixed_controls:
     availability: *all
     sites:
       - { file: code/wdtsel.cpp, function: Selection::Check_For_Breakout, expression: VK_ESCAPE }
-  - id: fixed:debug-benchmark-overlay
-    title: Toggle the benchmark overlay
-    description: Shows or hides the Dear ImGui frame benchmark window drawn over the game and its menus.
-    audience: debug
-    bindings: [F6]
-    context: Any game window focused, with Debug_Flag enabled
-    availability: *debug
-    sites:
-      - { file: code/ui/uishell.cpp, function: UIShellClass::Handle_Window_Event, expression: VK_F6, guard: _DEBUG }
 
 fixed_exclusions:
   - site: { file: code/debug.cpp, function: Debug_Key, expression: KN_BUTTON, guard: _DEBUG }
@@ -340,9 +350,6 @@ fixed_exclusions:
   - site: { file: code/grphmsct.cpp, function: GM_Build_Key, expression: VK_NONE }
     reason: Sentinel used while translating a menu accelerator into a virtual key.
   - sites:
-      - { file: code/init.cpp, function: Main_Menu_Keys, expression: KN_RLSE_BIT }
-    reason: Filters release events before the classic main-menu cheat handler.
-  - sites:
       - { file: code/init.cpp, function: Init_Commands, expression: KN_DELETE }
       - { file: code/init.cpp, function: Init_Commands, expression: KN_ESC }
     reason: Initialization removes conflicting mappings before assigning the two forced bindings.
@@ -352,57 +359,17 @@ fixed_exclusions:
       - { file: code/keyboard.cpp, function: WWKeyboardClass::Is_Mouse_Key, expression: VK_RBUTTON }
     reason: Keyboard-backend classification of mouse virtual keys.
   - sites:
-      - { file: code/sdl/sdlwindow.cpp, function: Main_Window_Key_Down, expression: VK_LBUTTON }
-      - { file: code/sdl/sdlwindow.cpp, function: Main_Window_Key_Down, expression: VK_RBUTTON }
-      - { file: code/sdl/sdlwindow.cpp, function: Main_Window_Key_Down, expression: VK_MBUTTON }
-      - { file: code/sdl/sdlwindow.cpp, function: Main_Window_Key_Down, expression: VK_XBUTTON1 }
-      - { file: code/sdl/sdlwindow.cpp, function: Main_Window_Key_Down, expression: VK_XBUTTON2 }
-    reason: SDL-layer mouse button state, not controls.
+      - { file: code/keyboard.cpp, function: WWKeyboardClass::Put_Key_Message, expression: VK_SHIFT }
+      - { file: code/keyboard.cpp, function: WWKeyboardClass::Put_Key_Message, expression: VK_CONTROL }
+      - { file: code/keyboard.cpp, function: WWKeyboardClass::Put_Key_Message, expression: VK_MENU }
+    reason: Keyboard-backend modifier-state encoding, not separate controls.
   - sites:
-      - { file: code/sdl/sdlinput.cpp, function: SDLInputStateClass::Modifiers, expression: VK_SHIFT }
-      - { file: code/sdl/sdlinput.cpp, function: SDLInputStateClass::Modifiers, expression: VK_CONTROL }
-      - { file: code/sdl/sdlinput.cpp, function: SDLInputStateClass::Modifiers, expression: VK_MENU }
-    reason: SDL-layer modifier state attached to key and mouse events, not controls.
-  - sites:
-      - { file: code/sdl/sdlinput.cpp, function: SDLInputStateClass::Key_Toggled, expression: VK_CAPITAL }
-      - { file: code/sdl/sdlinput.cpp, function: SDLInputStateClass::Key_Toggled, expression: VK_NUMLOCK }
-      - { file: code/sdl/sdlinput.cpp, function: SDLInputStateClass::Key_Toggled, expression: VK_SCROLL }
-    reason: SDL-layer lock-key state, not controls.
-  - sites:
-      - { file: code/sdl/sdlinput.cpp, function: Generic_Key, expression: VK_LSHIFT }
-      - { file: code/sdl/sdlinput.cpp, function: Generic_Key, expression: VK_RSHIFT }
-      - { file: code/sdl/sdlinput.cpp, function: Generic_Key, expression: VK_LCONTROL }
-      - { file: code/sdl/sdlinput.cpp, function: Generic_Key, expression: VK_RCONTROL }
-      - { file: code/sdl/sdlinput.cpp, function: Generic_Key, expression: VK_LMENU }
-      - { file: code/sdl/sdlinput.cpp, function: Generic_Key, expression: VK_RMENU }
-    reason: SDL-layer mapping of each side of a modifier to the modifier, not controls.
-  - sites:
-      - { file: code/sdl/sdlinput.cpp, function: Holdable_Key, expression: VK_LBUTTON }
-      - { file: code/sdl/sdlinput.cpp, function: Holdable_Key, expression: VK_RBUTTON }
-      - { file: code/sdl/sdlinput.cpp, function: Holdable_Key, expression: VK_MBUTTON }
-      - { file: code/sdl/sdlinput.cpp, function: Holdable_Key, expression: VK_XBUTTON1 }
-      - { file: code/sdl/sdlinput.cpp, function: Holdable_Key, expression: VK_XBUTTON2 }
-      - { file: code/sdl/sdlinput.cpp, function: Holdable_Key, expression: VK_SHIFT }
-      - { file: code/sdl/sdlinput.cpp, function: Holdable_Key, expression: VK_CONTROL }
-      - { file: code/sdl/sdlinput.cpp, function: Holdable_Key, expression: VK_MENU }
-    reason: SDL-layer choice of the keys read from Windows after a keyboard reset, not controls.
-  - site: { file: code/sdl/sdlevents.cpp, function: Window_Events_From_SDL, expression: VK_F10 }
-    reason: SDL-layer classification of F10 as a system key, as Windows reports it; it does not dispatch a game command.
-  - site: { file: code/keyboard.cpp, function: WWKeyboardClass::Handle_Window_Event, expression: VK_SCROLL }
+      - { file: code/keyboard.cpp, function: WWKeyboardClass::Down, expression: VK_LBUTTON }
+      - { file: code/keyboard.cpp, function: WWKeyboardClass::Down, expression: VK_RBUTTON }
+      - { file: code/keyboard.cpp, function: WWKeyboardClass::Down, expression: VK_LBUTTON+VK_RBUTTON }
+    reason: Keyboard-backend normalization for the Windows swapped-button setting.
+  - site: { file: code/keyboard.cpp, function: WWKeyboardClass::Message_Handler, expression: VK_SCROLL }
     reason: Synchronizes the backend Scroll Lock state; it does not dispatch a game command.
-  - sites:
-      - { file: code/keyboard.cpp, function: Control_Character, expression: VK_ESCAPE }
-      - { file: code/keyboard.cpp, function: Control_Character, expression: VK_RETURN }
-      - { file: code/keyboard.cpp, function: Control_Character, expression: VK_BACK }
-      - { file: code/keyboard.cpp, function: Control_Character, expression: VK_TAB }
-    reason: Gives text fields the control character each key types; it does not dispatch a game command.
-  - site: { file: code/keyboard.cpp, function: WWKeyboardClass::Put_Text, expression: KN_TEXT }
-    reason: Queues typed text that no key press carries; it is not a key.
-  - sites:
-      - { file: code/sdl/sdlkeys.cpp, function: Virtual_Key_Name, expression: VK_SHIFT }
-      - { file: code/sdl/sdlkeys.cpp, function: Virtual_Key_Name, expression: VK_CONTROL }
-      - { file: code/sdl/sdlkeys.cpp, function: Virtual_Key_Name, expression: VK_MENU }
-    reason: Converts modifier virtual keys to display names; it does not consume input.
   - sites:
       - { file: code/list.cpp, function: ListClass::Action, expression: KN_UP }
       - { file: code/list.cpp, function: ListClass::Action, expression: KN_DOWN }
@@ -420,6 +387,15 @@ fixed_exclusions:
       - { file: code/msglist.cpp, function: MessageListClass::Input, expression: KN_BACKSPACE }
       - { file: code/msglist.cpp, function: MessageListClass::Input, expression: KN_ESC }
     reason: Message editor polling, cursor placement, and text-edit termination.
+  - sites:
+      - { file: code/keyboard.cpp, function: Build_Hotkey_String, expression: VK_MENU }
+      - { file: code/keyboard.cpp, function: Build_Hotkey_String, expression: VK_CONTROL }
+      - { file: code/keyboard.cpp, function: Build_Hotkey_String, expression: VK_SHIFT }
+    reason: Converts modifier virtual keys to display names; it does not consume input.
+  - sites:
+      - { file: code/restate.cpp, function: RestateMission::User_Input, expression: KN_NONE }
+      - { file: code/restate.cpp, function: RestateMission::User_Input, expression: KN_BUTTON }
+    reason: Input sentinel and encoded button IDs surrounding the documented dismissal keys.
   - sites:
       - { file: code/score.cpp, function: ScoreClass::Input_Name, expression: KN_BACKSPACE }
       - { file: code/score.cpp, function: ScoreClass::Input_Name, expression: KN_KEYPAD_RETURN }
@@ -439,37 +415,126 @@ fixed_exclusions:
   - site: { file: code/tab.cpp, function: TabClass::AI, expression: KN_LMOUSE }
     reason: Tactical-tab hit-testing handled as pointer input.
   - sites:
+      - { file: code/ui/uishell.cpp, function: Key_Identifier, expression: VK_F1 }
+      - { file: code/ui/uishell.cpp, function: Key_Identifier, expression: VK_F24 }
+    reason: >-
+      Bounds of the function-key run in the translation from a Windows virtual key to the
+      identifier the UI toolkit names it by. The shell hands the key to whichever document
+      has the input scope; the key's meaning is the document's, so no site here is a game
+      command.
+  - sites:
+      - { file: code/ui/uikeyboard.cpp, function: Is_Modifier_Key, expression: VK_SHIFT }
+      - { file: code/ui/uikeyboard.cpp, function: Is_Modifier_Key, expression: VK_CONTROL }
+      - { file: code/ui/uikeyboard.cpp, function: Is_Modifier_Key, expression: VK_MENU }
+    reason: >-
+      Recognizes a modifier held on its own so the hotkey capture control waits for the key
+      it qualifies. It classifies a keypress and dispatches nothing.
+  - sites:
+      - { file: code/ui/uishell.cpp, function: Key_Modifiers, expression: VK_CONTROL }
+      - { file: code/ui/uishell.cpp, function: Key_Modifiers, expression: VK_SHIFT }
+      - { file: code/ui/uishell.cpp, function: Key_Modifiers, expression: VK_MENU }
+    reason: Reads the modifier keys held while a UI message is delivered. It reports state and dispatches nothing.
+  - sites:
+      - { file: code/ui/uishell.cpp, function: Handle_Developer_Key, expression: VK_CONTROL, guard: "!NDEBUG" }
+      - { file: code/ui/uishell.cpp, function: Handle_Developer_Key, expression: VK_SHIFT, guard: "!NDEBUG" }
+      - { file: code/ui/uishell.cpp, function: Handle_Developer_Key, expression: VK_CONTROL+VK_SHIFT, guard: "!NDEBUG" }
+    reason: >-
+      Reads the modifiers that qualify the shell's Debug-only developer keys. The keys those
+      modifiers qualify are the controls; this test is not one of them.
+  - sites:
+      - { file: code/ui/uiabort.cpp, function: BindEventCallback, expression: KI_ESCAPE }
+      - { file: code/ui/uicampaign.cpp, function: BindEventCallback, expression: KI_ESCAPE }
+      - { file: code/ui/uicampaign.cpp, function: BindEventCallback, expression: KI_RETURN }
+      - { file: code/ui/uicampaign.cpp, function: BindEventCallback, expression: KI_NUMPADENTER }
+      - { file: code/ui/uidisplayconfirm.cpp, function: BindEventCallback, expression: KI_ESCAPE }
+      - { file: code/ui/uidisplayconfirm.cpp, function: BindEventCallback, expression: KI_RETURN }
+      - { file: code/ui/uidisplayconfirm.cpp, function: BindEventCallback, expression: KI_NUMPADENTER }
+      - { file: code/ui/uidisplayoptions.cpp, function: BindEventCallback, expression: KI_ESCAPE }
+      - { file: code/ui/uidisplayoptions.cpp, function: BindEventCallback, expression: KI_RETURN }
+      - { file: code/ui/uidisplayoptions.cpp, function: BindEventCallback, expression: KI_NUMPADENTER }
+      - { file: code/ui/uigamecontrols.cpp, function: BindEventCallback, expression: KI_ESCAPE }
+      - { file: code/ui/uigamecontrols.cpp, function: BindEventCallback, expression: KI_RETURN }
+      - { file: code/ui/uigamecontrols.cpp, function: BindEventCallback, expression: KI_NUMPADENTER }
+      - { file: code/ui/uigameoptions.cpp, function: BindEventCallback, expression: KI_ESCAPE }
+      - { file: code/ui/uigameoptions.cpp, function: BindEventCallback, expression: KI_RETURN }
+      - { file: code/ui/uigameoptions.cpp, function: BindEventCallback, expression: KI_NUMPADENTER }
+      - { file: code/ui/uigametype.cpp, function: BindEventCallback, expression: KI_ESCAPE }
+      - { file: code/ui/uigametype.cpp, function: BindEventCallback, expression: KI_RETURN }
+      - { file: code/ui/uigametype.cpp, function: BindEventCallback, expression: KI_NUMPADENTER }
+      - { file: code/ui/uilobby.cpp, function: BindEventCallback, expression: KI_ESCAPE }
+      - { file: code/ui/uimainoptions.cpp, function: BindEventCallback, expression: KI_ESCAPE }
+      - { file: code/ui/uimainoptions.cpp, function: BindEventCallback, expression: KI_RETURN }
+      - { file: code/ui/uimainoptions.cpp, function: BindEventCallback, expression: KI_NUMPADENTER }
+      - { file: code/ui/uimapgen.cpp, function: BindEventCallback, expression: KI_ESCAPE }
+      - { file: code/ui/uimessagebox.cpp, function: BindEventCallback, expression: KI_ESCAPE }
+      - { file: code/ui/uimessagebox.cpp, function: BindEventCallback, expression: KI_RETURN }
+      - { file: code/ui/uimessagebox.cpp, function: BindEventCallback, expression: KI_NUMPADENTER }
+      - { file: code/ui/uimpselect.cpp, function: BindEventCallback, expression: KI_ESCAPE }
+      - { file: code/ui/uimpselect.cpp, function: BindEventCallback, expression: KI_RETURN }
+      - { file: code/ui/uimpselect.cpp, function: BindEventCallback, expression: KI_NUMPADENTER }
+      - { file: code/ui/uireconnect.cpp, function: BindEventCallback, expression: KI_ESCAPE }
+      - { file: code/ui/uisavebrowser.cpp, function: BindEventCallback, expression: KI_ESCAPE }
+      - { file: code/ui/uisavebrowser.cpp, function: BindEventCallback, expression: KI_RETURN }
+      - { file: code/ui/uisavebrowser.cpp, function: BindEventCallback, expression: KI_NUMPADENTER }
+      - { file: code/ui/uiscenariopick.cpp, function: BindEventCallback, expression: KI_ESCAPE }
+      - { file: code/ui/uiscenariopick.cpp, function: BindEventCallback, expression: KI_RETURN }
+      - { file: code/ui/uiscenariopick.cpp, function: BindEventCallback, expression: KI_NUMPADENTER }
+      - { file: code/ui/uiskirmish.cpp, function: BindEventCallback, expression: KI_ESCAPE }
+      - { file: code/ui/uiskirmish.cpp, function: BindEventCallback, expression: KI_RETURN }
+      - { file: code/ui/uiskirmish.cpp, function: BindEventCallback, expression: KI_NUMPADENTER }
+      - { file: code/ui/uisound.cpp, function: BindEventCallback, expression: KI_RETURN }
+      - { file: code/ui/uisound.cpp, function: BindEventCallback, expression: KI_NUMPADENTER }
+      - { file: code/ui/uiversion.cpp, function: BindEventCallback, expression: KI_ESCAPE }
+      - { file: code/ui/uiversion.cpp, function: BindEventCallback, expression: KI_RETURN }
+      - { file: code/ui/uiversion.cpp, function: BindEventCallback, expression: KI_NUMPADENTER }
+    reason: >-
+      A screen's own cancel and accept keys. Escape answers as the template's IDCANCEL did
+      and Enter as the arm Windows sent IDOK to, so each key presses a button the screen
+      already shows rather than dispatching a control of its own.
+  - sites:
+      - { file: code/ui/uidesync.cpp, function: BindEventCallback, expression: KI_RETURN }
+      - { file: code/ui/uidesync.cpp, function: BindEventCallback, expression: KI_NUMPADENTER }
+      - { file: code/ui/uilobby.cpp, function: BindEventCallback, expression: KI_RETURN }
+      - { file: code/ui/uilobby.cpp, function: BindEventCallback, expression: KI_NUMPADENTER }
+    reason: Sends the line typed in a chat field, which the edit control's own return handling did.
+  - sites:
+      - { file: code/ui/uikeyboard.cpp, function: BindEventCallback, expression: KI_ESCAPE }
+      - { file: code/ui/uikeyboard.cpp, function: BindEventCallback, expression: KI_RETURN }
+      - { file: code/ui/uikeyboard.cpp, function: BindEventCallback, expression: KI_NUMPADENTER }
+      - { file: code/ui/uikeyboard.cpp, function: BindEventCallback, expression: KI_TAB }
+    reason: >-
+      Keys the hotkey capture control refuses so they still leave the screen or move the
+      focus, which is what the control it stands in for left to the dialog manager.
+  - sites:
+      - { file: code/ui/uishell.cpp, function: UI_Virtual_Key, expression: KI_A }
+      - { file: code/ui/uishell.cpp, function: UI_Virtual_Key, expression: KI_Z }
+      - { file: code/ui/uishell.cpp, function: UI_Virtual_Key, expression: KI_0 }
+      - { file: code/ui/uishell.cpp, function: UI_Virtual_Key, expression: KI_9 }
+      - { file: code/ui/uishell.cpp, function: UI_Virtual_Key, expression: KI_NUMPAD0 }
+      - { file: code/ui/uishell.cpp, function: UI_Virtual_Key, expression: KI_NUMPAD9 }
+      - { file: code/ui/uishell.cpp, function: UI_Virtual_Key, expression: KI_F1 }
+      - { file: code/ui/uishell.cpp, function: UI_Virtual_Key, expression: KI_F24 }
+      - { file: code/ui/uishell.cpp, function: UI_Virtual_Key, expression: KI_NUMPADENTER }
+    reason: >-
+      Bounds of the letter, digit, keypad and function-key runs, and the keypad Enter that
+      folds onto Return, in the translation from a toolkit identifier back to a virtual key.
+      It names a key for a screen to record; it dispatches nothing.
+  - site: { file: code/ui/uishell.cpp, function: UI_Handle_Window_Message, expression: KI_UNKNOWN }
+    reason: Sentinel for a key the toolkit does not name, which the shell drops before any document sees it.
+  - sites:
       - { file: code/wdtsel.cpp, function: Selection::Pick_Territory, expression: KN_NONE }
       - { file: code/wdtsel.cpp, function: Selection::Pick_Territory, expression: KN_LMOUSE }
     reason: World Domination Tour territory-screen polling and hit-testing.
-  - sites:
-      - { file: code/ui/uishell.cpp, function: UIShellClass::Key_Modifiers, expression: VK_SHIFT }
-      - { file: code/ui/uishell.cpp, function: UIShellClass::Key_Modifiers, expression: VK_CONTROL }
-      - { file: code/ui/uishell.cpp, function: UIShellClass::Key_Modifiers, expression: VK_MENU }
-      - { file: code/ui/uishell.cpp, function: UIShellClass::Key_Modifiers, expression: VK_CAPITAL }
-      - { file: code/ui/uishell.cpp, function: UIShellClass::Key_Modifiers, expression: VK_NUMLOCK }
-    reason: UI shell modifier-state encoding for RmlUi, not separate controls.
-  - sites:
-      - { file: code/ui/uishell.cpp, function: Modifier_Key, expression: VK_SHIFT }
-      - { file: code/ui/uishell.cpp, function: Modifier_Key, expression: VK_CONTROL }
-      - { file: code/ui/uishell.cpp, function: Modifier_Key, expression: VK_MENU }
-      - { file: code/ui/uishell.cpp, function: Modifier_Key, expression: VK_LSHIFT }
-      - { file: code/ui/uishell.cpp, function: Modifier_Key, expression: VK_RSHIFT }
-      - { file: code/ui/uishell.cpp, function: Modifier_Key, expression: VK_LCONTROL }
-      - { file: code/ui/uishell.cpp, function: Modifier_Key, expression: VK_RCONTROL }
-      - { file: code/ui/uishell.cpp, function: Modifier_Key, expression: VK_LMENU }
-      - { file: code/ui/uishell.cpp, function: Modifier_Key, expression: VK_RMENU }
-    reason: UI shell modifier keys kept out of press ownership, not separate controls.
-  - site: { file: code/ui/uishell.cpp, function: UIShellClass::Quarantine_Held_Input, expression: VK_XBUTTON2 }
-    reason: UI shell loop bound over the virtual keys past the mouse buttons, not a control.
+  - site: { file: code/winstub.cpp, function: Create_Main_Window, expression: VK_M }
+    reason: Registers a Windows hotkey that has no WM_HOTKEY handler in the current source tree.
 
 launch_options:
   - id: launch:help
     title: Command-line help
     syntax: "-?"
     aliases: ["/?", "-h", "/h"]
-    description: Shows the original game's parameter summary and exits without starting the game.
-    group: startup
+    description: Prints the built-in command-line summary and exits startup.
+    audience: developer
     availability: *all
     sites:
       - { file: code/init.cpp, function: Parse_Command_Line, expression: 'literal:-?' }
@@ -479,216 +544,199 @@ launch_options:
   - id: launch:playtest
     title: Playtest mode
     syntax: PLAYTEST
-    description: Arms the debug keys, which any command-line argument already does.
-    group: debug-build
+    description: Enables the debug playtest flag.
+    audience: debug
     availability: *debug
     sites:
       - { file: code/init.cpp, function: Parse_Command_Line, expression: 'obfuscated:PARM_PLAYTEST', guard: _DEBUG }
   - id: launch:from-install
     title: Installer launch
     syntax: FROMINSTALL
-    description: Plays the `EVA.VQA` introduction movie before the startup movies, whatever `PlayIntro` says.
-    group: startup
+    description: Marks startup as launched by the installer.
+    audience: developer
     availability: *all
     sites:
       - { file: code/init.cpp, function: Parse_Command_Line, expression: 'obfuscated:PARM_INSTALL' }
   - id: launch:check-map
     title: Map checking
     syntax: -CHECKMAP
-    description: Runs a map check every frame, which examines nothing and always passes.
-    group: debug-build
+    description: Runs the map check every frame; the routine it calls has no body and always reports success, so no map is examined.
+    audience: debug
     availability: *debug
     sites:
       - { file: code/init.cpp, function: Parse_Command_Line, expression: 'literal:-CHECKMAP', guard: _DEBUG }
   - id: launch:data-directory
     title: Game data directory
     syntax: -DATADIR=<path>
-    description: Reads the game's data from the directory named, and never writes there.
-    group: files-display
+    description: Reads the game's data from the directory named, which the game never writes to.
+    audience: player
     availability: *all
     sites:
       - { file: code/init.cpp, function: Parse_Command_Line, expression: 'literal:-DATADIR=' }
   - id: launch:user-directory
     title: User data directory
     syntax: -USERDIR=<path>
-    description: Writes settings, saved games and the other files the game creates into the directory named, and creates the directory when it is missing.
-    group: files-display
+    description: Keeps the settings, saved games and other files the game writes in the directory named, creating it when it is not there.
+    audience: player
     availability: *all
     sites:
       - { file: code/init.cpp, function: Parse_Command_Line, expression: 'literal:-USERDIR=' }
   - id: launch:spawn
     title: Client launch
     syntax: -SPAWN
-    description: Plays the match `SPAWN.INI` describes in place of the startup movies and the menu, and exits when the match ends.
-    group: multiplayer
+    description: Launches the game SPAWN.INI describes, in place of the startup movies and the menu.
+    audience: player
     availability: *all
     sites:
       - { file: code/init.cpp, function: Parse_Command_Line, expression: 'literal:-SPAWN' }
-  - id: launch:capture-map
-    title: Map capture
-    syntax: -CAPTUREMAP=<map>
-    description: Draws the map named to a PNG picture with the default capture settings, then exits without having shown a window, a console or a dialog.
-    group: map-capture
-    availability: *all
-    sites:
-      - { file: code/init.cpp, function: Parse_Command_Line, expression: 'literal:-CAPTUREMAP=' }
-  - id: launch:capture-output
-    title: Map capture file
-    syntax: -CAPTUREOUT=<path>
-    description: Names the PNG file a `-CAPTUREMAP=` capture writes, replacing any file already there.
-    group: map-capture
-    availability: *all
-    sites:
-      - { file: code/init.cpp, function: Parse_Command_Line, expression: 'literal:-CAPTUREOUT=' }
-  - id: launch:capture
-    title: Map capture description
-    syntax: -CAPTURE=<file>
-    description: Makes the map capture the file describes, then exits without having shown a window, a console or a dialog.
-    group: map-capture
-    availability: *all
-    sites:
-      - { file: code/init.cpp, function: Parse_Command_Line, expression: 'literal:-CAPTURE=' }
   - id: launch:tournament-time
     title: Tournament time limit
     syntax: -TIME=<minutes>
-    description: Ends a network match after the number of game minutes given, and decides by score whether this player wins.
-    group: multiplayer
+    description: Sets the tournament time limit.
+    audience: developer
     availability: *all
     sites:
       - { file: code/init.cpp, function: Parse_Command_Line, expression: 'literal:-TIME=' }
   - id: launch:multiplayer-debug
     title: Internet debug display
     syntax: -MPDEBUG
-    description: Shows network statistics along the bottom of the screen in any game but a campaign mission.
-    group: multiplayer
+    description: Enables the Internet debug display.
+    audience: debug
     availability: *all
     sites:
       - { file: code/init.cpp, function: Parse_Command_Line, expression: 'literal:-MPDEBUG' }
   - id: launch:stealth
     title: Network stealth mode
     syntax: -STEALTH
-    description: Has no effect. It was meant to keep this copy out of other players' LAN game lists.
-    group: multiplayer
+    description: Enables network stealth mode.
+    audience: developer
     availability: *all
     sites:
       - { file: code/init.cpp, function: Parse_Command_Line, expression: 'literal:-STEALTH' }
   - id: launch:attract
     title: Attract mode
     syntax: -ATTRACT
-    description: Lets any key press end a `-XY` playback before the playback writes its report, and has no other effect.
-    group: startup
+    description: Enables attract mode.
+    audience: developer
     availability: *all
     sites:
       - { file: code/init.cpp, function: Parse_Command_Line, expression: 'literal:-ATTRACT' }
   - id: launch:resolution
     title: Resolution
     syntax: -<width>X<height>
-    description: Sets the screen size, such as `-1280X720`, for a dimension `sun.ini` leaves out.
-    group: files-display
+    description: Sets the initial screen width and height.
+    audience: player
     availability: *all
     sites:
       - { file: code/init.cpp, function: Parse_Command_Line, expression: 'pattern:-<width>X<height>' }
+  - id: launch:height-480
+    title: 480-pixel width
+    syntax: "-480"
+    description: Sets the initial screen width to 480 pixels and leaves the height alone; the resolution branch claims the argument before the case named after it is reached.
+    audience: player
+    availability: *all
+    sites:
+      - { file: code/init.cpp, function: Parse_Command_Line, expression: 'literal:-480' }
   - id: launch:windowed
     title: Windowed mode
     syntax: -WIN
-    description: Opens the game in a window for this run, whatever `Fullscreen` says.
-    group: files-display
+    description: Enables windowed mode.
+    audience: player
     availability: *all
     sites:
       - { file: code/init.cpp, function: Parse_Command_Line, expression: 'literal:-WIN' }
-  - id: launch:multiple-instances
-    title: Multiple copies
-    syntax: -MULTIINSTANCE
-    description: Lets this copy start while another copy of the game is running.
-    group: testing
-    availability: *all
-    sites:
-      - { file: code/init.cpp, function: Parse_Command_Line, expression: 'literal:-MULTIINSTANCE' }
   - id: launch:exception-test
     title: Exception reporting test
     syntax: -EXCEPTIONTEST=<fault>
-    description: Raises the fault named on purpose, so that crash reporting can be checked without waiting for a real crash.
-    group: testing
+    description: >-
+      Raises a chosen fault on purpose so that crash reporting can be checked without waiting
+      for a real crash. Accepts av-read, av-write, stack, purecall, terminate, invalidparam,
+      fatal, worker, sectionfault, wndproc, and timer.
+    audience: developer
     availability: *all
     sites:
       - { file: code/init.cpp, function: Parse_Command_Line, expression: 'literal:-EXCEPTIONTEST=' }
   - id: launch:desync-test
     title: Out-of-sync test
     syntax: -DESYNCTEST=<frame>
-    description: Corrupts this machine's game checksum once, from the frame given, so that the out-of-sync report can be checked without waiting for a real divergence.
-    group: testing
+    description: >-
+      Corrupts this machine's own game checksum once, on the first frame at or after the one
+      given, so that the out-of-sync report can be checked without waiting for a real
+      divergence. The corruption waits for the checksum comparison to start, so a frame inside
+      the first 256 fires as soon as it does.
+    audience: developer
     availability: *all
     sites:
       - { file: code/init.cpp, function: Parse_Command_Line, expression: 'literal:-DESYNCTEST=' }
   - id: launch:seed
     title: Random seed
     syntax: -SEED<number>
-    description: Seeds the random number generator for a campaign mission or skirmish started from the menu, so that it repeats the same random draws each time.
-    group: debug-build
+    description: Selects a custom random seed; the current parser does not advance past the option name and resolves the suffix to zero.
+    audience: debug
     availability: *debug
     sites:
       - { file: code/init.cpp, function: Parse_Command_Line, expression: 'literal:-SEED', guard: _DEBUG }
   - id: launch:monochrome
     title: Monochrome debug display
     syntax: -XM
-    description: Enables the monochrome debug pages, which the monochrome debug key then switches on and off.
-    group: debug-build
+    description: Enables the monochrome debug display.
+    audience: debug
     availability: *debug
     sites:
       - { file: code/init.cpp, function: Parse_Command_Line, expression: 'compact:-XM', guard: _DEBUG }
   - id: launch:inert
     title: Inert weapons
     syntax: -XI
-    description: Makes weapons deal no damage, as `Inert=yes` does, in any game but a campaign mission.
-    group: debug-build
+    description: Enables inert weapons so units take no damage.
+    audience: debug
     availability: *debug
     sites:
       - { file: code/init.cpp, function: Parse_Command_Line, expression: 'compact:-XI', guard: _DEBUG }
   - id: launch:speed-build
-    title: Instant superweapon charge
+    title: Accelerated timers
     syntax: -XH
-    description: Makes a superweapon finish charging one frame after it starts.
-    group: debug-build
+    description: Enables accelerated recharge and construction timers.
+    audience: debug
     availability: *debug
     sites:
       - { file: code/init.cpp, function: Parse_Command_Line, expression: 'compact:-XH', guard: _DEBUG }
   - id: launch:record
-    title: Game recording
+    title: Multiplayer recording
     syntax: -XX
-    description: Records each game to `RECORD.BIN`, campaign missions included.
-    group: debug-build
+    description: Enables multiplayer recording.
+    audience: debug
     availability: *debug
     sites:
       - { file: code/init.cpp, function: Parse_Command_Line, expression: 'compact:-XX', guard: _DEBUG }
   - id: launch:playback
     title: Recording playback
     syntax: -XY
-    description: Plays back `RECORD.BIN` in place of the main menu, but the playback writes an out-of-sync report and exits on its first frame.
-    group: debug-build
+    description: Enables multiplayer recording playback.
+    audience: debug
     availability: *debug
     sites:
       - { file: code/init.cpp, function: Parse_Command_Line, expression: 'compact:-XY', guard: _DEBUG }
   - id: launch:console-debug
     title: Console debug output
     syntax: -XC
-    description: Opens the debug console in a Release build. A Debug build opens it without this option, except during a map capture.
-    group: testing
+    description: Opens the debug output console. Debug builds always open it; this option opens it in release builds.
+    audience: developer
     availability: *all
     sites:
       - { file: code/init.cpp, function: Parse_Command_Line, expression: 'compact:-XC' }
   - id: launch:event-debug
     title: Event and packet debug
     syntax: -XP
-    description: Writes the orders packed into each outgoing network packet, and each player's departure, to the debug log.
-    group: debug-build
+    description: Enables event and packet debug output.
+    audience: debug
     availability: *debug
     sites:
       - { file: code/init.cpp, function: Parse_Command_Line, expression: 'compact:-XP', guard: _DEBUG }
   - id: launch:quiet
     title: Quiet mode
     syntax: -XQ
-    description: Mutes music, sound effects and EVA speech.
-    group: testing
+    description: Enables quiet mode.
+    audience: developer
     availability: *all
     sites:
       - { file: code/init.cpp, function: Parse_Command_Line, expression: 'compact:-XQ' }

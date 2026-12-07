@@ -58,8 +58,12 @@
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
 #include "always.h"
+#include "chaos.h"
+#include "kane.h"
 
 #include "scenario.h"
+#include "roam.h"
+#include "ui/uicampaign.h"
 
 #include "_bench.h"
 #include "_deploymentconfig.h"
@@ -74,21 +78,21 @@
 #include "_tactica.h"
 #include "_timer.h"
 #include "_tooltip.h"
-#include "_ui.h"
 #include "_wsproto.h"
 #include "addon.h"
 #include "aircraft.h"
 #include "aitrig.h"
 #include "anim.h"
 #include "astar.h"
+#include "savemgr.h"
 #include "bench.h"
 #include "building.h"
 #include "builtype.h"
 #include "campaign.h"
 #include "ccfile.h"
 #include "ccrand.h"
+#include "cctooltip.h"
 #include "cell.h"
-#include "chat.h"
 #include "conquer.h"
 #include "convert.h"
 #include "crc.h"
@@ -136,12 +140,10 @@
 #include "restate.h"
 #include "revent.h"
 #include "rules.h"
-#include "savemgr.h"
 #include "savestream.h"
 #include "scheme.h"
 #include "score.h"
 #include "script.h"
-#include "sdl/sdlwindow.h"
 #include "session.h"
 #include "smudge.h"
 #include "spawnhouse.h"
@@ -157,6 +159,7 @@
 #include "teamtype.h"
 #include "terrain.h"
 #include "theme.h"
+#include "voc.h"
 #include "tiberium.h"
 #include "tracker.h"
 #include "trigger.h"
@@ -164,13 +167,9 @@
 #include "trim.h"
 #include "tube.h"
 #include "tutorial.h"
-#include "ui/screens/diplomacy/uidiplomacy.h"
-#include "ui/uishell.h"
-#include "uitooltip.h"
 #include "unit.h"
 #include "unittype.h"
 #include "vein.h"
-#include "voc.h"
 #include "vox.h"
 #include "wave.h"
 #include "waypoint.h"
@@ -194,7 +193,6 @@ static Cell const Clip_Scatter(Cell const & cell, int maxdist);
 static Cell const Clip_Move(Cell const & cell, FacingType facing, int dist);
 static void Multiplayer_Last_Minute_Fixups(bool official = true);
 static char const * Pick_Load_Background_Name(Point2D & text_pos);
-static int Load_Scenario_File(CCINIClass & ini, char const * name, bool withdigest);
 
 
 /***********************************************************************************************
@@ -361,6 +359,9 @@ bool Start_Scenario(char const * name, bool briefing, CampaignType campaign)
 	}
 
 	Scen->Campaign = campaign;
+	if (Session.Type == GAME_NORMAL && name && Is_Roam_Scenario(name)) {
+		briefing = false;
+	}
 
 	DebugString("\n----- Starting scnenario: %s -----\n", name);
 	DebugString("Player Count: %d\n", Session.Players.Count());
@@ -394,13 +395,14 @@ bool Start_Scenario(char const * name, bool briefing, CampaignType campaign)
 	bool has_briefing_movie = Scen->BriefMovie != VQ_NONE;
 
 	if (has_briefing_movie) {
-		snprintf(buffer, sizeof(buffer), "%s.VQA", Movies[Scen->BriefMovie]);
+		wsprintf(buffer, "%s.VQA", Movies[Scen->BriefMovie]);
 		has_briefing_movie = CCFileClass(buffer).Is_Available();
 	}
 
 	bool transit_playing = false;
 
 	if (briefing && Session.Type == GAME_NORMAL && !has_briefing_movie) {
+
 		if (Scen->TransitTheme != THEME_NONE) {
 			Theme.Play_Song(Scen->TransitTheme);
 			transit_playing = true;
@@ -426,8 +428,8 @@ bool Start_Scenario(char const * name, bool briefing, CampaignType campaign)
 	}
 
 	if (Scen->ActionMovie == VQ_NONE && Scen->TransitTheme != THEME_NONE) {
-		// A transit theme already playing behind the briefing hands over to the playlist
-		// unless it repeats; one not yet playing is queued.
+		// The song the mission opened with is already the transit theme, and queuing it again
+		// would start it over; the scheduler still needs something pending either way.
 		Theme.Queue_Song(transit_playing ? THEME_PICK_ANOTHER : Scen->TransitTheme);
 	} else {
 		Theme.Queue_Song(THEME_PICK_ANOTHER);
@@ -684,20 +686,13 @@ bool Read_Scenario(char const * fname)
 
 	char * ext = name + strlen(name) - 4;
 
-	// Any file but a seed file is read once, both to see whether it asks to be generated and to play.
-	CCINIClass requested;
-	bool const is_seed_file = (stricmp(ext, ".SED") == 0);
-	bool file_read = false;
-	bool random_map = false;
-	if (!is_seed_file) {
-		file_read = Load_Scenario_File(requested, name, true) != 0;
-		if (file_read) {
-			random_map = requested.Get_Bool("Basic", "RandomMap", false);
-		}
+	if (stricmp((ext), ".SED") == 0) {
+		Scen->IsRandom = true;
+		DebugString("Scen->IsRandom = true\n");
+	} else {
+		Scen->IsRandom = false;
+		DebugString("Scen->IsRandom = false\n");
 	}
-
-	Scen->IsRandom = is_seed_file || random_map;
-	DebugString("Scen->IsRandom = %s\n", Scen->IsRandom ? "true" : "false");
 
 	if (!Debug_Map) {
 
@@ -722,6 +717,7 @@ bool Read_Scenario(char const * fname)
 		}
 
 		Progress.Set_Graphic_Data((players > 1) ? "PROGBARM.SHP" : "PROGBAR.SHP", background, prog_msg, prog_bar_pos);
+		Progress.Announce_Milestones();
 		Progress.Display_Progress();
 
 		if (PacketTransport != NULL && Ipx.Transport_Mode() == IPXManagerClass::TRANSPORT_DIRECT && Session.Players.Count() > 1) {
@@ -738,35 +734,15 @@ bool Read_Scenario(char const * fname)
 	ScenarioState state = ScenarioState::Ok;
 
 	if (Scen->IsRandom) {
-		bool loaded = true;
-		if (random_map) {
-			RandomMapGen.SeedData.Read_INI(requested);
-		} else {
-			loaded = RandomMapGen.SeedData.Load(name);
-		}
-
-		if (loaded) {
-			RandomMapGen.SeedData.Fixup_Settings();
-
-			// Such a file makes a new map each match, from the seed every machine was given.
-			if (random_map) {
-				RandomMapGen.SeedData.Seed = Seed;
-			}
-
-			state = RandomMapGen.Generate_Random_Map(false, random_map ? &requested : NULL);
-			if (state == ScenarioState::Ok) {
-				Multiplayer_Last_Minute_Fixups();
-			}
+		if (RandomMapGen.SeedData.Load(name)) {
+			RandomMapGen.Generate_Random_Map(false);
+			Multiplayer_Last_Minute_Fixups();
 		} else {
 			state = ScenarioState::NotRead;
 		}
 		strcpy(Scen->ScenarioName, name);
-	} else if (file_read) {
-		strcpy(Scen->ScenarioName, name);
-		state = Read_Scenario_INI(requested);
 	} else {
-		DebugString("Scenario ini load failed!\n");
-		state = ScenarioState::NotRead;
+		state = Read_Scenario_INI(name);
 	}
 
 	if (state != ScenarioState::Ok) {
@@ -1036,7 +1012,7 @@ void Post_Load_Game(void)
 	AnimClass::Post_Load_Game();
 
 	Map.Flag_To_Redraw(GS_REDRAW_ALL);
-	Main_Window_Request_Repaint();
+	InvalidateRect(MainWindow, NULL, FALSE);
 }
 
 
@@ -1062,7 +1038,6 @@ void Clear_Scenario(void)
 {
 	Stop_All_Sound_Effects();
 	Sync_Recorder_Disarm();
-	UI_Diplomacy_Close();
 
 	int index;
 
@@ -1083,7 +1058,6 @@ void Clear_Scenario(void)
 	}
 	Delete_All_Objects();
 	Reset_Selection_Filters();
-	Chat_Reset_Filters();
 	for (index = 0; index < IsometricTileTypes.Count(); index++) {
 		AbstractTypes.Add(IsometricTileTypes[index]);
 	}
@@ -1119,9 +1093,10 @@ void Clear_Scenario(void)
 
 	LightSourceClass::Reset();
 	IonStormClass::Init();
+	V29ChaosClass::Init();
+	KaneQuotesClass::Init();
 	EMPulseClass::Reset();
 	VeinholeMonsterClass::Reset();
-	CellClass::Reset_Clear_Icon_Pattern();
 
 	TiberiumClass::Deinit_Tiberium_Spread_System();
 	TiberiumClass::Deinit_Tiberium_Growth_System();
@@ -1178,6 +1153,9 @@ void Clear_Scenario(void)
  *=============================================================================================*/
 void Do_Win(void)
 {
+	bool const return_to_menu = Debug_Win;
+	Debug_Win = false;
+
 	if (Session.Type != GAME_NORMAL && Session.Type != GAME_SKIRMISH) {
 		if (!Session.Play) {
 			Wait_For_End_Of_Queue();
@@ -1192,7 +1170,6 @@ void Do_Win(void)
 
 	Map.Set_Default_Mouse(MOUSE_NORMAL);
 	Hide_Mouse();
-	IonStormClass::Stop_Audio();
 	Theme.Queue_Song(THEME_QUIET);
 
 	/*
@@ -1226,6 +1203,16 @@ void Do_Win(void)
 			Play_Movie(Scen->WinMovie);
 		}
 
+		GameActive = false;
+		Show_Mouse();
+		return;
+	}
+
+	if (!Session.Play) {
+		Record_Mission_Victory(Scen->ScenarioName, Scen->Difficulty);
+	}
+
+	if (return_to_menu) {
 		GameActive = false;
 		Show_Mouse();
 		return;
@@ -1355,7 +1342,6 @@ void Do_Lose(void)
 	Map.Set_Default_Mouse(MOUSE_NORMAL);
 	Hide_Mouse();
 
-	IonStormClass::Stop_Audio();
 	Theme.Queue_Song(THEME_QUIET);
 
 	/*
@@ -1453,7 +1439,6 @@ void Do_Restart(void)
 	*/
 	CDTimerClass<SystemTimerClass> timer;
 	timer = TICKS_PER_SECOND * 4;
-	IonStormClass::Stop_Audio();
 	Theme.Queue_Song(THEME_QUIET);
 
 	Map.Set_Default_Mouse(MOUSE_NORMAL);
@@ -1491,7 +1476,6 @@ void Do_Abort(void)
 	Keyboard->Clear();
 
 	Map.Set_Default_Mouse(MOUSE_NORMAL);
-	IonStormClass::Stop_Audio();
 	Theme.Queue_Song(THEME_QUIET);
 
 	Stop_Speaking();
@@ -1574,6 +1558,58 @@ static int Load_Scenario_File(CCINIClass & ini, char const * name, bool withdige
 		Scen->SourceFile.Assign(name, std::move(bytes));
 	}
 	return(result);
+}
+
+
+/***********************************************************************************************
+ * Read_Scenario_INI -- Read specified scenario INI file.                                      *
+ *                                                                                             *
+ *    Read in the scenario INI file. This routine only sets the game                           *
+ *    globals with that data that is explicitly defined in the INI file.                       *
+ *    The remaining necessary interpolated data is generated elsewhere.                        *
+ *                                                                                             *
+ * INPUT:                                                                                      *
+ *          root      root filename for scenario file to read                                  *
+ *                                                                                             *
+ *          fresh      true = should the current scenario be cleared?                          *
+ *                                                                                             *
+ * OUTPUT:  bool; Was the scenario read successful?                                            *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   10/07/1992 JLB : Created.                                                                 *
+ *=============================================================================================*/
+ScenarioState Read_Scenario_INI(char const * fname, bool)
+{
+	Frame = 0;
+
+	if (TournamentTime > 0) {
+		TournamentTimer = TournamentTime * TICKS_PER_MINUTE;
+	}
+
+	/*
+	**	Create scenario filename and read the file.
+	*/
+	CCINIClass ini;
+
+	DebugString("Read_Scenario_INI - Filename is %s\n", fname);
+
+	bool const roam = Session.Type == GAME_NORMAL && Is_Roam_Scenario(fname);
+	int const result = roam ? Read_Roam_Map(ini, fname) : Load_Scenario_File(ini, fname, true);
+
+	if (result == 0) {
+		DebugString("Scenario ini load failed!\n");
+		return(ScenarioState::NotRead);
+	}
+
+	strcpy(Scen->ScenarioName, fname);
+
+	ScenarioState const state = Read_Scenario_INI(ini);
+	if (roam && state == ScenarioState::Ok) {
+		Populate_Roam_Map();
+	}
+	return state;
 }
 
 
@@ -1815,7 +1851,6 @@ ScenarioState Read_Scenario_INI(CCINIClass const & ini, bool is_mapgen)
 		Scen->RequiredAddOn = (AddonType)ini.Get_Int(BASIC, "RequiredAddOn", ADDON_BASE_GAME);
 		Set_Required_Addon(Scen->RequiredAddOn);
 		if (!Addon_Installed(Scen->RequiredAddOn)) {
-			ScenarioInit--;
 			return(ScenarioState::NotRead);
 		}
 		Enable_Addon(Scen->RequiredAddOn);
@@ -1864,7 +1899,6 @@ ScenarioState Read_Scenario_INI(CCINIClass const & ini, bool is_mapgen)
 	SideType playerside = Side_For_Player();
 	DebugString("Calling Prep_For_Side()\n");
 	if (Prep_For_Side_Or_First(playerside) == SIDE_NONE) {
-		ScenarioInit--;
 		return(ScenarioState::NotRead);
 	}
 	Scen->PlayerSide = playerside;
@@ -1899,7 +1933,6 @@ ScenarioState Read_Scenario_INI(CCINIClass const & ini, bool is_mapgen)
 	DebugString("Calling Prep_Speech_For_Side()\n");
 	Scen->SpeechSide = Prep_Speech_For_Side_Or_First(Scen->SpeechSide);
 	if (Scen->SpeechSide == SIDE_NONE) {
-		ScenarioInit--;
 		return(ScenarioState::NotRead);
 	}
 
@@ -1945,7 +1978,6 @@ ScenarioState Read_Scenario_INI(CCINIClass const & ini, bool is_mapgen)
 	**
 	*/
 	if (Scen->Read_INI(ini) == false) {
-		ScenarioInit--;
 		return(ScenarioState::NotRead);
 	}
 
@@ -2020,7 +2052,6 @@ ScenarioState Read_Scenario_INI(CCINIClass const & ini, bool is_mapgen)
 	**	as well as theater information.
 	*/
 	if (!Map.Read_INI(ini)) {
-		ScenarioInit--;
 		return(ScenarioState::TerrainDamaged);
 	}
 	Call_Back();
@@ -2050,7 +2081,6 @@ ScenarioState Read_Scenario_INI(CCINIClass const & ini, bool is_mapgen)
 	Map.Reset_Iterator();
 	CellClass * cptr = Map.Iterate();
 	while (cptr) {
-		cptr->Remove_Steep_Slope_Tiberium();
 		cptr->Recalc_Attributes();
 		cptr = Map.Iterate();
 	}
@@ -2230,12 +2260,6 @@ ScenarioState Read_Scenario_INI(CCINIClass const & ini, bool is_mapgen)
 		Map.Init_Fog_System();
 	}
 
-	for (int index = 0; index < Houses.Count(); index++) {
-		if (Houses[index]->IsObserver) {
-			Map.Reveal_The_Map(Houses[index], true);
-		}
-	}
-
 	if (Session.Type != GAME_NORMAL && PlayerPtr->IsObserver) {
 		PlayerPtr->Become_ObiWan();
 	}
@@ -2373,8 +2397,10 @@ void Assign_Houses(void)
 	//------------------------------------------------------------------------
 	// Initialize
 	//------------------------------------------------------------------------
-	// The menu colors reach position 36 of the rules' [Colors] list however short it is.
-	std::vector<bool> color_used(std::max(Session.Color_Count(), 64), false);
+	bool color_used[64];
+	for (i = 0; i < ARRAY_SIZE(color_used); i++) {
+		color_used[i] = false;
+	}
 
 	bool assigned[MAX_PLAYERS];
 	for (i = 0; i < MAX_PLAYERS; i++) {
@@ -2489,7 +2515,7 @@ void Assign_Houses(void)
 		// Pick a color for this house; keep looping until we find one.
 		int color = -1;
 		for (;;) {
-			color = Session.Color_Choice(Random_Pick(0, MAX_MPLAYER_COLORS - 1));
+			color = Random_Pick(0, 7);
 			if (color_used[color] == false) {
 				break;
 			}
@@ -3002,7 +3028,7 @@ static void Create_Units(bool official)
 				deployed_value += tech->Raw_Cost();
 
 				if (Scen->Special.IsInitialVeteran) {
-					tobj->Veterancy.Set_Elite(false);
+					tobj->Veterancy.Set_Elite(true);
 				}
 
 				if (!hptr->Is_Human_Player()) {
@@ -3730,8 +3756,8 @@ bool ScenarioClass::Write_Local_INI(CCINIClass & ini) const
 	int length = ARRAY_SIZE(LocalFlags);
 	for (int index = 0; index < length; index++) {
 		if (LocalFlags[index].VariableName[0] != '\0') {
-			snprintf(index_buffer, sizeof(index_buffer), "%d", index);
-			snprintf(buffer, sizeof(buffer), "%s,%d", LocalFlags[index].VariableName, LocalFlags[index].Value ? 1 : 0);
+			wsprintf(index_buffer, "%d", index);
+			wsprintf(buffer, "%s,%d", LocalFlags[index].VariableName, LocalFlags[index].Value ? 1 : 0);
 			ini.Put_String(SECTION, index_buffer, buffer);
 		}
 	}
@@ -4179,7 +4205,7 @@ void ScenarioClass::Read_Waypoints(CCINIClass const & ini)
 	char buf[20];
 
 	for (int i = 0; i < WAYPT_COUNT; i++) {
-		snprintf(buf, sizeof(buf), "%d", i);
+		wsprintf(buf, "%d", i);
 		int val = ini.Get_Int("Waypoints", buf, 0);
 		if (val == 0) {
 			Waypoint[i] = CELL_NONE;
@@ -4216,7 +4242,7 @@ void ScenarioClass::Write_Waypoints(CCINIClass & ini) const
 	ini.Clear(WAYNAME);
 	for (int i = 0; i < WAYPT_COUNT; i++) {
 		if (Waypoint[i] != CELL_NONE) {
-			snprintf(entry, sizeof(entry), "%d", i);
+			wsprintf(entry, "%d", i);
 			ini.Put_Int(WAYNAME, entry, Waypoint[i].Y * 1000 + Waypoint[i].X);
 		}
 	}

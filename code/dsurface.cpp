@@ -55,7 +55,10 @@
 #include "video.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstring>
 #include <math.h>
+#include <new>
 #include <utility>
 
 extern bool GameInFocus;
@@ -111,6 +114,16 @@ DSurface::DSurface(int width, int height) :
 	GDIBuffer(NULL),
 	Pitch(0)
 {
+#ifndef _WIN32
+	/*
+	 * The DIB section exists so that GDI can draw into the same pixels the software
+	 * blitter does. Where there is no GDI, the pixels are ordinary memory: the rows are
+	 * kept four-byte aligned so that the blitter sees the pitch it does on Windows.
+	 */
+	Pitch = ((width * 2) + 3) & ~3;
+	GDIBuffer = new(std::nothrow) unsigned char[(std::size_t)Pitch * (std::size_t)height]();
+	return;
+#else
 	/*
 	 * BITMAPINFO carries room for a single color entry, but a bitfields bitmap is
 	 * described by three masks following the header, so the header is declared with
@@ -159,6 +172,7 @@ DSurface::DSurface(int width, int height) :
 	} else {
 		Pitch = width * 2;
 	}
+#endif
 }
 
 
@@ -178,6 +192,11 @@ DSurface::DSurface(int width, int height) :
  *=============================================================================================*/
 DSurface::~DSurface(void)
 {
+#ifndef _WIN32
+	delete[] (unsigned char *)GDIBuffer;
+	GDIBuffer = NULL;
+	return;
+#else
 	/*
 	 * GDI will not free a bitmap that is still selected into a context, so the one the
 	 * context started with has to go back first.
@@ -197,6 +216,7 @@ DSurface::~DSurface(void)
 	}
 
 	GDIBuffer = NULL;
+#endif
 }
 
 
@@ -489,6 +509,45 @@ bool DSurface::Blit_From(Rect const & dcliprect, Rect const & destrect, Surface 
 	}
 
 	DSurface const & source = (DSurface const &)ssource;
+
+#ifndef _WIN32
+	/*
+	 * There is no GDI here (StretchBlt is a stub that fails), so stretch in software with
+	 * nearest-neighbour sampling. Used by stretched movies.
+	 */
+	{
+		Rect drect = destrect.Bias_To(dcliprect);
+		Rect srect = sourcerect.Bias_To(scliprect);
+		Rect dclip = Intersect(drect, Intersect(dcliprect, Get_Rect()));
+		srect = Intersect(srect, source.Get_Rect());
+		if (!dclip.Is_Valid() || !srect.Is_Valid() || !drect.Is_Valid()) return(false);
+		int bpp = Bytes_Per_Pixel();
+		if (bpp != source.Bytes_Per_Pixel()) return(false);
+		unsigned char * dst = (unsigned char *)Lock();
+		if (dst == NULL) return(false);
+		unsigned char * src = (unsigned char *)source.Lock();
+		if (src == NULL) { Unlock(); return(false); }
+		int dstride = Stride();
+		int sstride = source.Stride();
+		for (int y = dclip.Y; y < dclip.Y + dclip.Height; ++y) {
+			int sy = srect.Y + (int)(((long long)(y - drect.Y) * srect.Height) / drect.Height);
+			unsigned char * drow = dst + y * dstride;
+			unsigned char const * srow = src + sy * sstride;
+			for (int x = dclip.X; x < dclip.X + dclip.Width; ++x) {
+				int sx = srect.X + (int)(((long long)(x - drect.X) * srect.Width) / drect.Width);
+				if (bpp == 2) ((unsigned short *)drow)[x] = ((unsigned short const *)srow)[sx];
+				else if (bpp == 4) ((unsigned int *)drow)[x] = ((unsigned int const *)srow)[sx];
+				else memcpy(drow + x * bpp, srow + sx * bpp, bpp);
+			}
+		}
+		source.Unlock();
+		Unlock();
+		if (IsPrimary) {
+			Video_Mark_Dirty();
+		}
+		return(true);
+	}
+#endif
 
 	if (GDIDC == NULL || source.GDIDC == NULL) {
 		return(false);

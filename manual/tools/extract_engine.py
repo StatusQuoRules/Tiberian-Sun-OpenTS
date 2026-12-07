@@ -14,13 +14,11 @@ Usage:
     python manual/tools/extract.py --out <dir>
 """
 
-import functools
 import os
 import re
 
 import json
 
-from io_utils import load_yaml
 import section_selectors
 
 
@@ -82,7 +80,7 @@ VALUE_TYPES = {
     "VocType_List": "list of sounds",
     "VoxType": "EVA speech",
     "VQType": "movie",
-    "RGBClass": "color (R,G,B)",
+    "RGBClass": "colour (R,G,B)",
     "IntList": "list of integers",
     "ArmorType": "ArmorType",
     "CategoryType": "CategoryType",
@@ -97,9 +95,8 @@ VALUE_TYPES = {
     "Side": "Side",
     "ClassID": "Locomotor class identifier",
     "Owners": "list of HouseTypes",
-    "Scheme_Index": "color scheme",
+    "Scheme_Index": "colour scheme",
     "BuildingType_List": "list of BuildingTypes",
-    "Foot_Type": "UnitType, InfantryType or AircraftType",
     "Entry": "string",
     "TextBlock": "text",
     "UUBlock": "binary block",
@@ -108,8 +105,8 @@ VALUE_TYPES = {
     "Floater_Gravity": "floating point",
     "Speed_Accum": "floating point",
     "Number_Of_Drives": "integer",
-    "Color": "color",
-    "Color_Scheme": "color scheme",
+    "Color": "colour",
+    "Color_Scheme": "colour scheme",
 }
 
 # Common C++ section expressions. Reader-specific variables are classified by
@@ -189,7 +186,6 @@ RULES_OBJECTS_LOADERS = {
     'ParticleTypes': 'ParticleTypeClass',
     'ParticleSystemTypes': 'ParticleSystemTypeClass',
     'VoxelAnimTypes': 'VoxelAnimTypeClass',
-    'Tiberiums': 'TiberiumClass',
     'miss': 'MissionControlClass',
 }
 
@@ -265,20 +261,33 @@ def computed_key_records(path, cls, raw, body, offset):
 # Small C++ helpers
 # ---------------------------------------------------------------------------
 
-_COMMENT_OR_STRING = re.compile(r'"(?:[^"\\]|\\.)*"?|//[^\n]*|/\*.*?(?:\*/|\Z)', re.S)
-_NOT_NEWLINE = re.compile(r"[^\n]")
-
-
-def _blank_comment(match):
-    token = match.group()
-    return token if token[0] == '"' else _NOT_NEWLINE.sub(" ", token)
-
-
-# Every scanner strips the same source files, so one process strips each once.
-@functools.lru_cache(maxsize=None)
 def strip_comments(text):
     """Remove // and /* */ comments without disturbing line numbering."""
-    return _COMMENT_OR_STRING.sub(_blank_comment, text)
+    out = []
+    i = 0
+    n = len(text)
+    while i < n:
+        c = text[i]
+        if c == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == '\\' else 1
+            out.append(text[i:j + 1])
+            i = j + 1
+        elif text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            out.append(" " * (j - i))
+            i = j
+        elif text.startswith("/*", i):
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            out.append("".join(ch if ch == "\n" else " " for ch in text[i:j]))
+            i = j
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
 
 
 def split_args(s):
@@ -849,7 +858,7 @@ GLOBAL_UNITS = [
     ], None),
     ("scenario.cpp", "ScenarioClass", [
         "Read_INI", "Read_Global_INI", "Read_Local_INI", "Read_Waypoints",
-        ":Read_Scenario_INI", ":Read_Scenario",
+        ":Read_Scenario_INI",
     ], {"file": "map file", "group": "scenarios"}),
     ("special.cpp", "SpecialClass", ["Read_INI"],
      {"file": "map file", "group": "scenarios"}),
@@ -872,9 +881,7 @@ GLOBAL_UNITS = [
      [":Read_Sounds", ":Read_Keys", "Read_Channels"],
      {"file": "sound01.ini", "group": "Sounds",
       "section_vars": {"section": section_selectors.identifier("sound")}}),
-    ("themeini.cpp", "ThemeClass", ["Read_General"],
-     {"file": "theme01.ini", "group": "Themes"}),
-    ("themeini.cpp", "ThemeControl", ["Fill_In"],
+    ("theme.cpp", "ThemeControl", ["Fill_In"],
      {"file": "theme01.ini", "group": "Themes",
       "section_vars": {"Name": section_selectors.identifier("theme"),
                        "Name()": section_selectors.identifier("theme"),
@@ -1019,7 +1026,7 @@ def prettify_default(expr, value_type):
         return e.rstrip("f").replace("f,", ",")
     if re.match(r"^(0[xX][0-9A-Fa-f]+,)+0[xX][0-9A-Fa-f]+$", e):
         return ",".join(str(int(p, 16)) for p in e.split(","))
-    # An unrecognized identifier or expression is code, not an omission value a
+    # An unrecognised identifier or expression is code, not an omission value a
     # modder could type -- retain no candidate rather than something confusing.
     if re.match(r"^[A-Za-z_0-9*/+.()-]+$", e):
         return None
@@ -1415,7 +1422,7 @@ def load_adjudications():
     if not os.path.exists(ADJUDICATIONS_PATH):
         return {}
     with open(ADJUDICATIONS_PATH, encoding="utf-8") as fh:
-        return load_yaml(fh) or {}
+        return _yaml().safe_load(fh) or {}
 
 
 def apply_adjudications(keys, adjudications):

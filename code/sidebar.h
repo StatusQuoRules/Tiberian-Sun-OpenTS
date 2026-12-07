@@ -115,11 +115,13 @@ class SidebarClass : public PowerClass
 		virtual void Reposition_Sidebar(void) override;
 		virtual char const * Help_Text(int id) override;
 
+		void Zoom_Mode_Control(void);
 		bool Abandon_Production(RTTIType type, FactoryClass * factory);
 		bool Activate(int control);
 		bool Add(RTTIType type, int ID);
 		bool Sidebar_Click(KeyNumType & input, int x, int y);
 		void Recalc(void);
+		void Update_Production_Strips(KeyNumType input);
 		bool Factory_Link(FactoryClass * factory, RTTIType type, int id);
 		bool Is_On_Sidebar(RTTIType type, int id) const;
 
@@ -160,7 +162,7 @@ class SidebarClass : public PowerClass
 				bool Abandon_Production(FactoryClass const * factory);
 				bool Scroll(bool up);
 				bool Page(bool up);
-				bool AI(KeyNumType & input, Point2D const & xy);
+				bool AI(KeyNumType input);
 				char const * Help_Text(int id);
 				void Draw_It(bool complete);
 				void One_Time(int id);

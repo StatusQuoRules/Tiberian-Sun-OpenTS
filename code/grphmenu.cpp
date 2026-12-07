@@ -13,16 +13,14 @@
 
 #include "_keyboar.h"
 #include "_surface.h"
-#include "_ui.h"
 #include "ccfile.h"
 #include "globals.h"
 #include "grphmitm.h"
 #include "ini.h"
 #include "keyboard.h"
 #include "msanim.h"
-#include "ownrdraw.h"
+#include "drawhelp.h"
 #include "theme.h"
-#include "ui/uishell.h"
 
 GraphicMenu * _Graphic_Menu(INIClass const & ini, const char * name);
 GraphicMenuItem * GM_Create_Item_From_INI(const char * name, INIClass const & ini, MSEngine & engine, Point2D & image_size);
@@ -75,7 +73,7 @@ GraphicMenu * _Graphic_Menu(INIClass const & ini, const char * name)
 	Point2D pt(0,0);
 
 	if (has_background) {
-		strncat(buffer, ".VQA", sizeof(buffer) - strlen(buffer) - 1);
+		strncat(buffer, ".VQA", sizeof(buffer));
 		MSAnim * anim = NULL;
 		if (CCFileClass(buffer).Is_Available()) {
 			anim = new MSVQAnim(buffer, AlternateSurface, menu->Engine.Get_Anims(), true);
@@ -166,7 +164,7 @@ int GraphicMenu::Presentation(void)
 {
 	Theme.Play_Song(Theme.From_Name(ThemeName.Peek()));
 
-	OwnerDraw::Capture_Mouse();
+	Release_Pointer_To_Host();
 
 	HiddenSurface->Fill(0);
 	AlternateSurface->Fill(0);
@@ -184,7 +182,9 @@ int GraphicMenu::Presentation(void)
 	Engine.Restore_And_Advance();
 
 	while (!done) {
+		Hide_Mouse();
 		Engine.Wait_For_Focus();
+		Show_Mouse();
 
 		Point2D mouse(Get_Mouse_X(), Get_Mouse_Y());
 
@@ -217,8 +217,6 @@ int GraphicMenu::Presentation(void)
 			}
 		}
 
-		UIShell.Tick();
-
 		Engine.Wait_Delay(1);
 	}
 
@@ -226,7 +224,7 @@ int GraphicMenu::Presentation(void)
 		item->Action(&Engine);
 	}
 
-	OwnerDraw::Release_Mouse();
+	Recapture_Pointer();
 
 	Theme.Fade_Out();
 

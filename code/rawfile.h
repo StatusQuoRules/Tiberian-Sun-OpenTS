@@ -2,12 +2,10 @@
  *                                O P E N  T S
  *******************************************************************************
  * SPDX-License-Identifier: GPL-3.0-or-later
- * Copyright 2020, 2025 Electronic Arts Inc.
- * Copyright 2020-2024 Vanilla Conquer contributors
+ * Copyright 2025 Electronic Arts Inc.
  * Copyright 2026 OpenTS contributors
  *
- * Contains material derived from Electronic Arts source code and from Vanilla
- * Conquer (https://github.com/TheAssemblyArmada/Vanilla-Conquer).
+ * Contains material derived from Electronic Arts source code.
  * Modified by OpenTS contributors, 2026.
  * EA's GPLv3 Section 7 additional terms and supplemental warranty
  * disclaimers apply; see LICENSE.md.
@@ -42,8 +40,8 @@
 #include <cerrno>
 #include <climits>
 #include <cstddef>
-#include <cstdio>
 #include <cstdlib>
+#include <cstdio>
 
 #ifndef WWERROR
 #define WWERROR	-1

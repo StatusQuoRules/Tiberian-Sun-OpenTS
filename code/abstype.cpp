@@ -21,7 +21,6 @@
 #include "savestream.h"
 #include "vector.h"
 
-#include <cinttypes>
 #include <cstdio>
 
 
@@ -48,8 +47,8 @@ AbstractTypeClass::AbstractTypeClass(char const * ininame) :
 	GivenName()
 {
 	if (ininame == NULL) {
-		char pstr[2 * sizeof(void *) + 1];
-		sprintf(pstr, "%0*" PRIXPTR, (int)(2 * sizeof(void *)), (uintptr_t)this);
+		char pstr[24];
+		sprintf(pstr, "%p", (void *)this);
 		IniName = TStringID<24>(pstr);
 	} else {
 		IniName = TStringID<24>(ininame);

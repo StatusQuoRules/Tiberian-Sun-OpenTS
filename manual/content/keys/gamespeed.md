@@ -1,25 +1,18 @@
 ---
 key: GameSpeed
-summary: The frame rate the game is held to, from 0 for the fastest to 6 for the slowest.
+summary: The pace the game is held to, counted in sixtieths of a second between frames.
 see_also: [ScrollRate, DetailLevel]
 when_omitted:
   kind: value
   value: "3"
 ---
 
-Each value holds the game to a frame rate, in frames per second. A campaign mission or skirmish uses a faster table than a multiplayer game at every value except `6`:
+A frame is not begun until the delay has run out, so a larger figure gives a slower game: `0` holds the game to sixty frames a second and `3` to twenty at most. The delay governs a single player mission, a skirmish, and a network game still using the older command protocol; a network game on the current protocol turns the figure into a frame rate instead — 60 at `0`, 45 at `1`, and sixty divided by the figure above that — and runs at whichever is lower, that or the rate the machines can sustain. `0` names no delay at all, so the pace used to be whatever the display imposed; a machine that draws faster than the display once did ran the simulation away from the player, and the figure is now floored at one sixtieth of a second on the delay path as well.
 
-| Value | `0` | `1` | `2` | `3` | `4` | `5` | `6` |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Multiplayer game | 60 | 45 | 30 | 20 | 15 | 12 | 10 |
-| Campaign mission or skirmish | No limit | 60 | 45 | 30 | 20 | 15 | 10 |
+The same figure rescales the delays that have to keep their real-world timing whatever the frame rate is — building animations, infantry sequences and the pauses between EVA reminders — so that lowering it speeds the game up without speeding those up in proportion.
 
-With no limit, the game runs as fast as the computer allows. A multiplayer game runs at its value's rate or at the rate the slowest player's computer can sustain, whichever is lower.
+The in-game game controls dialog offers seven positions and writes the choice back to `sun.ini`, and so does the options screen. A multiplayer lobby overwrites the figure with the speed the session settled on, and the in-game speed control issues an order that changes it for every player at once.
 
-The value also stretches some delays, more at faster speeds, so that they speed up less than the rest of the game. These are animations whose art sets [`Normalized=yes`](/keys/normalized/), a structure's construction and idle animations, infantry idle animations, and the pause between repeated EVA warnings that [`SpeakDelay`](/keys/speakdelay/) sets.
-
-The game controls dialog offers `0` through `6` and saves the chosen value to `sun.ini`. A value of `7` set in `sun.ini` gives the same frame rate as `0`. The skirmish and multiplayer setup screens replace the value with the speed chosen there, and a game started from [`SPAWN.INI`](/formats/spawn-ini/) uses the speed that file names. During a multiplayer game, a speed change from the game controls dialog is sent as an order that changes the speed for every player.
-
-:::danger[Keep GameSpeed between 0 and 7]
-The game does not range-check the value it reads from `sun.ini`. With `-1`, the game crashes with a division by zero the first time it stretches a delay of five frames or more, which a structure's animation or an EVA warning can do early in a mission. Any other value below `0` or above `7` reads outside the table the game uses to stretch delays shorter than five frames, so those delays take arbitrary lengths. A value below `-1` also turns delays of five frames or more into negative or zero lengths. The animations they time then advance every frame or stop, and repeated EVA warnings play with no pause.
+:::danger[A negative figure divides by zero and a large one reads past a table]
+Nothing narrows the figure on the way in. `-1` makes the divisor zero and the game stops on a division fault as soon as a delay of five frames or more is rescaled, which a building animation or an EVA reminder does within moments of a scenario starting. A figure of `8` or more reads past the end of the rescaling table used for the delays shorter than that.
 :::

@@ -173,6 +173,7 @@
 #define TXT_CWAIT_STAR70                145
 #define TXT_CWAIT_70NUM                 146
 #define TXT_CWAIT_1170                  147
+#define IDD_RULES_CHOICE                147
 #define TXT_EASY                        148
 #define IDD_CAMPAIGN                    148
 #define TXT_NORMAL                      149
@@ -569,6 +570,8 @@
 #define TXT_CONSENT_REQUIRED            849
 #define TXT_CLAN_NOSTART                850
 #define TXT_DISABLED                    851
+#define TXT_SERIALBANNED                852
+#define TXT_SERIALDUP                   853
 #define TXT_NOD04B                      854
 #define TXT_SEL_USER                    855
 #define TXT_GOLD                        856
@@ -578,6 +581,7 @@
 #define TXT_COLOR_IN_USE                860
 #define TXT_NO_CLAN                     861
 #define TXT_LANGCODE                    862
+#define TXT_SERIAL_DUP                  863
 #define TXT_SCENARIO_TOO_SMALL          864
 #define TXT_DOWNLOAD_FAILED             865
 #define TXT_GAME_RESTART                866
@@ -717,8 +721,10 @@
 #define IDC_REDEPLOY_MCV                1000
 #define TXT_FIRESTORM_NO_JOIN_TS        1001
 #define IDC_MAPGEN_HILLS                1001
+#define TXT_SERIALUNKNOWN               1002
 #define IDC_MAPGEN_TIME_OF_DAY          1002
 #define IDC_SERIAL_ERROR_CORRECTION     1002
+#define TXT_SKUSERIALMISMATCH           1003
 #define IDC_INTRO                       1003
 #define IDC_MAPGEN_PLAYERS              1003
 #define IDC_SERIAL_DATA_COMPRESSION     1003
@@ -872,9 +878,6 @@
 #define TXT_GAME_SAVED                  1120
 #define TXT_GAME_AUTO_SAVED             1121
 #define TXT_SCENARIO_DATA_DAMAGED       1122
-#define TXT_CONNECTION_QUALITY_STATUS   1123
-#define TXT_PLAYER_NUMBER               1125
-#define TXT_ILLEGAL_COMMAND             1126
 #define IDC_LADDER_TYPE                 1043
 #define IDC_LADDER_LOCATION             1044
 #define IDC_FINDGAME_LOCATION           1046
@@ -888,6 +891,8 @@
 #define IDC_EXCEPT_QUIT                 1153
 #define IDC_EXCEPT_MAINMENU             1154
 #define IDC_EXCEPT_DETAILS              1156
+#define IDC_RULES_LIST                  1187
+#define IDC_RULES_OK                    1188
 #define IDC_KEY_CATEGORY                1223
 #define IDC_KEY_COMMANDS                1224
 #define IDC_KEY_DESCRIPTION             1227
@@ -1160,13 +1165,8 @@
 #define IDC_DESYNC_CONTINUE             1712
 #define IDC_DESYNC_QUIT                 1713
 #define IDC_EDGE_SCROLL                 1714
-#define TXT_SUPERWEAPON_TOOLTIP			1715
-#define TXT_GRANT_CONTROL               1716
-#define TXT_GRANT_CONTROL_DESC          1717
-#define TXT_CONTROL_GRANTED             1718
-#define TXT_CONTROL_WITHDRAWN           1719
-#define TXT_DIPLOMACY                   1720
-#define TXT_DIPLOMACY_DESC              1721
+#define TXT_SELECT_COMBAT               1722
+#define TXT_SELECT_COMBAT_DESC          1723
 
 // Next default values for new objects
 //

@@ -38,6 +38,8 @@
 #include "rect.h"
 #include "rgb.h"
 
+#include <cstddef>
+
 
 /*
 **	This is the header that appears at the beginning of the ShapeSet file. The header
@@ -168,6 +170,12 @@ class ShapeSet
 				void Set_Size(short size) {Size = size;}
 		};
 		static_assert(sizeof(ShapeRecord) == 24, "a SHP frame record is 24 bytes on disk");
+
+		// A shape file is cast straight onto this class, so the frame records that follow the
+		// header keep their file widths and offsets.
+		static_assert(offsetof(ShapeRecord, Width) == 4, "Shape frame record layout changed");
+		static_assert(offsetof(ShapeRecord, Color) == 12, "Shape frame record layout changed");
+		static_assert(offsetof(ShapeRecord, Data) == 20, "Shape frame record layout changed");
 
 		bool Is_Shape_Index_Valid(int index) const {return(unsigned(index) < unsigned(Count));}
 

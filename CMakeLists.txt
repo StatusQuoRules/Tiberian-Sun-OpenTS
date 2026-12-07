@@ -1,25 +1,19 @@
 cmake_minimum_required(VERSION 3.23)
 
-project(OpenTS VERSION 0.3.0 LANGUAGES C CXX)
+project(OpenTS VERSION 0.2.0 LANGUAGES C CXX)
 
-# The SemVer prerelease label, set apart because project() accepts only numbers. With "beta1",
-# version 1.2.3 reads 1.2.3-beta1. manual/data/releases.yaml must match this and the project
-# version.
+# A SemVer prerelease label, which project() cannot carry because it takes numbers only. Set it
+# to "beta1" and the version reads 0.1.0-beta1; leave it empty outside a prerelease series. The
+# manual's release registry is checked against both this and the project version.
 set(OPENTS_VERSION_PRERELEASE "")
 
-# A release candidate's label, such as "rc1", normally taken from a v<version>-<label> tag at
-# HEAD. The release workflow sets it from the tag it builds.
-set(OPENTS_VERSION_LABEL "" CACHE STRING "Prerelease label to build with, such as rc1")
-
-# An official build displays its version alone. Any other build also displays its commit when
-# git reports one.
+# Marks a build published under the version it declares, so that it is named by that version
+# alone. Every other build names the commit it came from as well.
 option(OPENTS_OFFICIAL_BUILD "Build as an official release of the declared version" OFF)
 
 option(OPENTS_EXPERIMENTAL_CLANG_CL "Build with clang-cl using the MSVC ABI" OFF)
-
-# Registers the tests that take over the desktop: they raise their own window, set the keyboard
-# state and move the pointer, and fail while another window holds the focus.
-option(OPENTS_DESKTOP_TESTS "Register the tests that need an otherwise idle desktop" OFF)
+option(OPENTS_EXPERIMENTAL_X64 "Configure an unsupported 64-bit Windows build" OFF)
+option(OPENTS_EXPERIMENTAL_NATIVE "Configure a native build for the host platform" OFF)
 
 # Lets a target's FOLDER place it in a Visual Studio solution folder. The bgfx submodule sets
 # this as well, so declare it here rather than inherit it from a vendored build.
@@ -37,23 +31,53 @@ elseif(MSVC)
     if(MSVC_VERSION LESS 1930)
         message(FATAL_ERROR "OpenTS requires MSVC 19.30 or newer.")
     endif()
-    if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4 AND NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
-        message(FATAL_ERROR
-            "OpenTS targets Win32 and x64. Reconfigure with -A Win32 or -A x64.")
+    if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
+        # A save records pointer identities at a fixed width, but the members and raw
+        # structures around them still travel at the build's own widths, and the packed
+        # version stamp that saves and network packets carry is the same either way.
+        message(WARNING
+            "OpenTS: this build has ${CMAKE_SIZEOF_VOID_P}-byte pointers. Saved games it "
+            "writes are not interchangeable with a supported 32-bit build's, and nothing in "
+            "the version stamp distinguishes them.")
     endif()
+elseif(OPENTS_EXPERIMENTAL_NATIVE)
+    if(IOS)
+        message(STATUS "OpenTS: configuring an unsupported iOS cross build.")
+
+        # miniaudio's device layer is Objective-C on this target; thirdparty/CMakeLists.txt
+        # says why. Objective-C++ is bgfx's Metal backend, named in the same file.
+        enable_language(OBJC)
+        enable_language(OBJCXX)
+    else()
+        message(STATUS "OpenTS: configuring an unsupported native build for the host platform.")
+    endif()
+
+    # The tree declares imports and exports with __declspec throughout, which clang only
+    # accepts with the Microsoft extensions enabled.
+    add_compile_options(-fms-extensions)
 else()
     message(FATAL_ERROR
         "OpenTS requires the Visual Studio 2022 MSVC toolchain. "
         "For the unsupported clang-cl experiment, configure with "
-        "-DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/clang-cl-msvc.cmake.")
+        "-DCMAKE_TOOLCHAIN_FILE=cmake/toolchains/clang-cl-msvc.cmake. "
+        "For the unsupported native build, configure with "
+        "-DOPENTS_EXPERIMENTAL_NATIVE=ON.")
 endif()
 
+# Only MSVC names the target architecture in a compiler variable, so the native and
+# cross builds fall back on the system they are configured for.
 string(TOLOWER "${CMAKE_CXX_COMPILER_ARCHITECTURE_ID}" OPENTS_ARCH)
+if(NOT OPENTS_ARCH)
+    string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" OPENTS_ARCH)
+endif()
 if(NOT OPENTS_ARCH)
     set(OPENTS_ARCH "unknown")
 endif()
 
-enable_language(RC)
+# Only Windows carries resource scripts, and no other toolchain supplies a compiler for them.
+if(WIN32)
+    enable_language(RC)
+endif()
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -65,13 +89,13 @@ set(OPENTS_GAME_DIR "${CMAKE_SOURCE_DIR}/Run" CACHE PATH "Tiberian Sun game data
 # Build identity stamp
 # ---------------------------------------------------------
 #
-# cmake/GitStamp.cmake runs here so the headers exist before the first compile, and on every
-# build through OpenTSBuildStamp so a new commit needs no reconfigure. The UI string-name table
-# is generated from language.h on the same schedule.
+# The version resources, the version displays, and the debug log's opening banner all report
+# the version and commit that produced the binary. Stamping runs once here so the headers exist
+# before the first compile, and again per build through OpenTSBuildStamp so that committing does
+# not require a reconfigure to be reflected.
 set(OPENTS_GENERATED_DIR "${CMAKE_BINARY_DIR}/generated")
 set(OPENTS_VERSION_HEADER "${OPENTS_GENERATED_DIR}/opents_version.h")
 set(OPENTS_STAMP_HEADER "${OPENTS_GENERATED_DIR}/opents_build.h")
-set(OPENTS_STRINGS_HEADER "${OPENTS_GENERATED_DIR}/opents_strings.h")
 file(MAKE_DIRECTORY "${OPENTS_GENERATED_DIR}")
 
 set(OPENTS_STAMP_ARGS
@@ -79,7 +103,6 @@ set(OPENTS_STAMP_ARGS
     "-DOPENTS_VERSION_MINOR=${PROJECT_VERSION_MINOR}"
     "-DOPENTS_VERSION_PATCH=${PROJECT_VERSION_PATCH}"
     "-DOPENTS_VERSION_PRERELEASE=${OPENTS_VERSION_PRERELEASE}"
-    "-DOPENTS_VERSION_LABEL=${OPENTS_VERSION_LABEL}"
     "-DOPENTS_OFFICIAL_BUILD=${OPENTS_OFFICIAL_BUILD}"
     "-DOPENTS_SOURCE_DIR=${CMAKE_SOURCE_DIR}"
     "-DOPENTS_VERSION_HEADER=${OPENTS_VERSION_HEADER}"
@@ -88,23 +111,20 @@ set(OPENTS_STAMP_ARGS
     -P "${CMAKE_SOURCE_DIR}/cmake/GitStamp.cmake"
 )
 
-set(OPENTS_STRINGS_ARGS
-    "-DOPENTS_LANGUAGE_HEADER=${CMAKE_SOURCE_DIR}/code/language/language.h"
-    "-DOPENTS_STRINGS_HEADER=${OPENTS_STRINGS_HEADER}"
-    -P "${CMAKE_SOURCE_DIR}/cmake/StringTable.cmake"
-)
-
 execute_process(COMMAND ${CMAKE_COMMAND} ${OPENTS_STAMP_ARGS})
-execute_process(COMMAND ${CMAKE_COMMAND} ${OPENTS_STRINGS_ARGS})
 
 add_custom_target(OpenTSBuildStamp ALL
     COMMAND ${CMAKE_COMMAND} ${OPENTS_STAMP_ARGS}
-    COMMAND ${CMAKE_COMMAND} ${OPENTS_STRINGS_ARGS}
-    COMMENT "Stamping the build identity and the string-name table"
+    COMMENT "Stamping the build identity"
     VERBATIM
 )
 
 add_subdirectory(thirdparty)
+
+if(NOT WIN32)
+    add_subdirectory(platform)
+endif()
+
 add_subdirectory(code)
 add_subdirectory(code/language)
 

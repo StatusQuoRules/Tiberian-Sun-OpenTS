@@ -12,16 +12,14 @@ when_omitted:
 MoveFlash=MOVEFLSH ; an AnimType registered in [Animations]
 ```
 
-When the player orders a move, the named animation plays at the cell the player clicked. It sits at ground height there, or on the bridge deck if the cell has a bridge. A move order for a group plays it at most once, not once per object.
+The animation is raised at the ordered cell, lifted to the local ground height or onto the bridge deck if there is one, each time the player gives a move order that is allowed to speak. It is the marker under the cursor rather than anything the moving object carries, so one is dropped per order however many objects took it.
 
-:::danger[Set `MoveFlash` to an existing AnimType]
-If no rules file sets `MoveFlash`, or it is set to `none`, the game crashes on the player's first move order.
+A game played against other machines — over a network or the Internet — treats the marker differently, so that a purely local decoration cannot disturb what the other machines are counting on. It is given an identifier from outside the scenario's own sequence, taken straight back out of the ordinary animation list, and stepped from a separate list that only those game types walk. A campaign mission and a skirmish take the ordinary path.
+
+:::danger[Leaving the animation unset crashes on the first move order]
+The animation type is handed straight to the constructor, which reads the type's sort adjustment before checking anything. With no rules file naming the key the stored type is null, and the first move order the player gives dereferences it. The multiplayer path writes through the same null pointer one line earlier. There is no fallback and no safe absent state.
 :::
 
-In a campaign or skirmish game, the marker is an ordinary animation. In a network or Internet game, it plays only on the machine of the player who gave the order, and the game keeps it out of the multiplayer synchronization check. The same order also sets the AnimType's [`YSortAdjust`](/keys/ysortadjust/) to `-5000` on that machine, which draws a ground-layer marker behind the objects around it. The type keeps that value for the rest of the game.
-
-:::danger[Give the marker an AnimType of its own in network games]
-Use an AnimType for `MoveFlash` that nothing else creates. Once one player has given a move order, other animations of that type sort differently on that player's machine, and an animation of the type in the ground layer then puts the game out of sync.
-
-Also keep random settings such as [`RandomRate`](/keys/randomrate/) and [`RandomLoopDelay`](/keys/randomloopdelay/) off that type. The marker exists only on one machine, so any random number it draws puts that machine out of step with the others.
+:::danger[Sharing the animation type desynchronizes a multiplayer game]
+Before creating the marker, a network or Internet game writes a sort adjustment of `-5000` onto the animation type itself so that the marker draws over everything around it. The write lands on the shared type rather than on the one animation, and is never undone. The marker is kept out of the synchronization checksum, but every other animation later created from that type copies the adjustment into its own sort position, and the ground layer the checksum walks is ordered by that position. A machine whose player has given a move order and one whose player has not then disagree, so pointing the key at an AnimType that anything else uses desynchronizes the game.
 :::

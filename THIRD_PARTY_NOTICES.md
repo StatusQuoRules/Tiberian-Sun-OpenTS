@@ -16,18 +16,10 @@ remains under its own license and copyright notices.
 | [miniaudio](https://github.com/mackron/miniaudio)                  | Audio device output, resampling, and WAV, FLAC, and MP3 decoding | MIT-0 or Unlicense |
 | [stb_vorbis](https://github.com/nothings/stb)                      | Ogg Vorbis decoding, bundled with miniaudio | MIT or Unlicense |
 | [LZO](https://www.oberhumer.com/opensource/lzo/)                   | LZO1X compression for maps, saves, and network blocks | GPL-2.0-or-later |
-| [RmlUi](https://github.com/mikke89/RmlUi)                          | User interface documents, styling, and layout | MIT |
-| [robin_hood](https://github.com/martinus/robin-hood-hashing)       | Hash map bundled with RmlUi               | MIT          |
-| [itlib](https://github.com/iboB/itlib)                             | Containers bundled with RmlUi             | MIT          |
-| [FreeType](https://freetype.org)                                   | Font rasterization used by RmlUi          | FTL          |
-| [zlib](https://zlib.net)                                           | Compressed font support, bundled with FreeType | zlib |
-| [Dear ImGui](https://github.com/ocornut/imgui)                     | Developer overlays                        | MIT          |
-| [stb](https://github.com/nothings/stb)                             | Rectangle packing, text editing, and TrueType headers bundled with Dear ImGui | MIT or Unlicense |
-| [stb_image](https://github.com/nothings/stb)                       | PNG and TGA decoding for the UI, bundled with bimg | MIT or Unlicense |
-| [SDL](https://github.com/libsdl-org/SDL)                           | Window, events, and keyboard and mouse input | zlib      |
-| [yuv2rgb](https://github.com/descampsa/yuv2rgb)                    | YUV conversion bundled with SDL           | BSD 3-Clause |
-| [fdlibm](https://www.netlib.org/fdlibm/)                           | Math routines bundled with SDL            | fdlibm       |
-| [Arimo](https://github.com/googlefonts/arimo)                      | The UI font                               | OFL-1.1      |
+| [RmlUi](https://github.com/mikke89/RmlUi)                          | User interface documents, styling, and layout | MIT          |
+| [FreeType](https://freetype.org/)                                  | Glyph rasterization for the RmlUi font engine | FTL          |
+| [zlib](https://zlib.net/)                                          | Compressed font stream support, bundled with FreeType | zlib         |
+| [Dear ImGui](https://github.com/ocornut/imgui)                     | Developer tooling on the UI shell         | MIT          |
 
 The source checkout keeps the license texts under `thirdparty/`. Binary
 packages reproduce the license texts for the components used by OpenTS under

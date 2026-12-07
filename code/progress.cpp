@@ -20,6 +20,7 @@
 #include "draw.h"
 #include "gscreen.h"
 #include "init.h"
+#include "kane.h"
 #include "language/language.h"
 #include "lightcon.h"
 #include "mixfile.h"
@@ -27,26 +28,15 @@
 #include "session.h"
 #include "shapeset.h"
 #include "surface.h"
+#include "ui/uiprogress.h"
+#include "ui/uishell.h"
 #include "voc.h"
+#include "winstub.h"
 
 #include <algorithm>
 
 
 ProgressScreenClass Progress;
-
-static struct {
-	int Progress;
-	int Text;
-} _progress_messages[] = {
-	{ 0,	TXT_LOADING_GAME1A },
-	{ 12,	TXT_LOADING_GAME1B },
-	{ 20,	TXT_LOADING_GAME1C },
-	{ 30,	TXT_LOADING_GAME1D },
-	{ 50,	TXT_LOADING_GAME1E },
-	{ 70,	TXT_LOADING_GAME1F },
-	{ 80,	TXT_LOADING_GAME1G },
-	{ 100,	TXT_LOADING_GAME1H }
-};
 
 
 /// <summary>
@@ -61,9 +51,7 @@ ProgressScreenClass::ProgressScreenClass(void)
 	Shape = NULL;
 	Background = NULL;
 	IsActive = false;
-	Percentage = -1;
-	Reached = -1;
-	Printed = -1;
+	IsOverlay = false;
 	for (int i = 0; i < MAX_PLAYERS; i++) {
 		PlayerProgress[i] = 0;
 	}
@@ -98,15 +86,13 @@ void ProgressScreenClass::Initialize(double progress, int count, bool usedialog)
 	IsActive = true;
 
 	if (usedialog) {
-		if (!Box.Is_Shown()) {
+		if (!Has_Dialog()) {
 			Begin_Dialog();
 		}
 	} else {
 		HiddenSurface->Fill(0);
 	}
 	Percentage = -1;
-	Reached = -1;
-	Printed = -1;
 }
 
 
@@ -148,8 +134,15 @@ void ProgressScreenClass::Set_Graphic_Data(const char * progbar, const char * ba
 	if (pt.X == -1 && pt.Y == -1) {
 		Pos = Point2D(HiddenSurface->Get_Width() / 2, HiddenSurface->Get_Height() / 2);
 	} else {
-		Pos.X = pt.X;
-		Pos.Y = pt.Y;
+		// The authored position is in the title page's own coordinates. Load_Title_Screen
+		// centres that page on the surface, so anything printed over it moves with it.
+		Pos.X = pt.X + TitleScreenOffset.X;
+		Pos.Y = pt.Y + TitleScreenOffset.Y;
+	}
+
+
+	if (progbar != NULL && IsOverlay) {
+		UI_Progress_Wait_Set_Bar(progbar);
 	}
 
 	if (progbar != NULL) {
@@ -169,7 +162,7 @@ void ProgressScreenClass::Set_Graphic_Data(const char * progbar, const char * ba
 				if (PlayerCount != 1) {
 					pt.X = rect.X - 80;
 					pt.Y = rect.Y;
-					Fancy_Text_Print(Session.Shown_Seat_Name(Session.Players[i]).c_str(), *HiddenSurface, HiddenSurface->Get_Rect(), pt, Fetch_Scheme_By_Name("Green"), 0, TextPrintType(TPF_EFNT|TPF_NOSHADOW));
+					Fancy_Text_Print(Session.Players[i]->Name, *HiddenSurface, HiddenSurface->Get_Rect(), pt, Fetch_Scheme_By_Name("Green"), 0, TextPrintType(TPF_EFNT|TPF_NOSHADOW));
 				}
 			}
 		}
@@ -188,6 +181,12 @@ void ProgressScreenClass::Set_Graphic_Data(const char * progbar, const char * ba
 		}
 		Fancy_Text_Print(String, *HiddenSurface, HiddenSurface->Get_Rect(), pt, scheme, TBLACK, TextPrintType(TPF_FULLSHADOW|TPF_6PT_GRAD));
 	}
+
+	if (!IsOverlay && PlayerCount == 1 && HiddenSurface != NULL) {
+		KaneQuotesClass::Begin_Loading();
+		KaneQuotesClass::Draw_Loading_Tip();
+	}
+
 	Update_Visible_Surface();
 }
 
@@ -210,26 +209,53 @@ double ProgressScreenClass::Get_Current_Progress(void) const
 }
 
 
-void ProgressScreenClass::Advance_Milestone(int index, Point2D pt)
+/// <summary>
+/// Announces the loading messages the job has just passed.
+/// Each message is printed and its notification sound played once, when the progress first
+/// reaches the threshold that names it. This is an effect of the progress moving rather
+/// than of the screen being drawn, so a repaint cannot repeat a message and a presentation
+/// that repaints a different number of times cannot lose one.
+/// </summary>
+/// <remarks>The full screen single player presentation is the only one that shows these;
+/// the dialog presentation and the multiplayer bars carry no messages.</remarks>
+void ProgressScreenClass::Announce_Milestones(void)
 {
-	if (Box.Is_Shown() || PlayerCount != 1 || Shape == NULL || pt != Point2D(-1,-1)) {
+	static struct {
+		int Progress;
+		int Text;
+	}  _progress_messages[MAX_PLAYERS] = {
+		{ 0,	TXT_LOADING_GAME1A },
+		{ 12,	TXT_LOADING_GAME1B },
+		{ 20,	TXT_LOADING_GAME1C },
+		{ 30,	TXT_LOADING_GAME1D },
+		{ 50,	TXT_LOADING_GAME1E },
+		{ 70,	TXT_LOADING_GAME1F },
+		{ 80,	TXT_LOADING_GAME1G },
+		{ 100,	TXT_LOADING_GAME1H }
+	};
+
+	if (!IsActive || PlayerCount != 1 || Has_Dialog() || Shape == NULL) {
 		return;
 	}
 
-	if (PlayerProgress[index] > MainProgress) {
-		PlayerProgress[index] = MainProgress;
-	}
+	int const progress = PlayerProgress[0];
+	int const percent = Percentage;
 
-	int progress = (int)PlayerProgress[index];
-	if (progress <= Percentage) {
+	if (progress <= percent) {
 		return;
 	}
 
 	for (int j = 0; j < ARRAY_SIZE(_progress_messages); j++) {
-		if (_progress_messages[j].Progress <= progress && _progress_messages[j].Progress > Percentage) {
+		if (_progress_messages[j].Progress <= progress && _progress_messages[j].Progress > percent) {
+			KaneQuotesClass::Draw_Loading_Tip();
+			char const * text = KaneQuotesClass::Loading_Message(j);
+			if (text == NULL) {
+				text = Fetch_String(_progress_messages[j].Text);
+			}
+			Fancy_Text_Print(text, *HiddenSurface, HiddenSurface->Get_Rect(), Pos + Point2D(0, 10 * j), Fetch_Scheme_By_Name("Green"), 0, TextPrintType(TPF_NOSHADOW|TPF_EFNT));
 			Sound_Effect(VocClass::From_Name("Notify"), 0.4f);
 			Percentage = _progress_messages[j].Progress;
-			Reached = j;
+			Update_Visible_Surface();
 			break;
 		}
 	}
@@ -237,37 +263,34 @@ void ProgressScreenClass::Advance_Milestone(int index, Point2D pt)
 
 
 /// <summary>
-/// Draws a progress bar for every player being tracked, and in a single-player game shows
-/// the next loading message as the work passes each milestone.
+/// Draws the progress screen.
+/// This routine paints a progress bar for every player being tracked. Drawing it again
+/// changes nothing else: the loading messages and the clamp that used to happen here now
+/// belong to the progress moving.
 /// </summary>
 /// <param name="xpt">The screen position to draw at, or Point2D(-1,-1) to use the
 /// position established by Set_Graphic_Data.</param>
-/// <remarks>Nothing is drawn before Initialize, or while the progress notice is
-/// shown.</remarks>
+/// <remarks>Nothing is drawn until Initialize has been called. The full screen single
+/// player presentation draws no bar at all, which is what it has always done -- its
+/// progress is shown by the messages Announce_Milestones prints.</remarks>
 void ProgressScreenClass::Display_Progress(Point2D xpt)
 {
-	if (Box.Is_Shown()) {
+	if (IsOverlay) {
 		return;
 	}
 
 	if (IsActive) {
 		Point2D pt = xpt;
 
-		Surface * surface = HiddenSurface;
+		Surface *surface = HiddenSurface;
 
 		ConvertClass * drawer = NormalDrawer;
 		for (int i = 0; i < PlayerCount; i++) {
-			if (PlayerProgress[i] > MainProgress) {
-				PlayerProgress[i] = MainProgress;
-			}
 			if (Shape != NULL) {
 				if (pt == Point2D(-1,-1)) {
 					if (PlayerCount == 1) {
-						while (Printed < Reached) {
-							Printed++;
-							Fancy_Text_Print(Fetch_String(_progress_messages[Printed].Text), *HiddenSurface, HiddenSurface->Get_Rect(), Pos + Point2D(0, 10 * Printed), Fetch_Scheme_By_Name("Green"), 0, TextPrintType(TPF_NOSHADOW|TPF_EFNT));
-							Update_Visible_Surface();
-						}
+						KaneQuotesClass::Draw_Loading_Tip();
+						Update_Visible_Surface();
 						return;
 					} else {
 						pt = Point2D(Pos.X, Pos.Y + (10 * i));
@@ -326,12 +349,7 @@ void ProgressScreenClass::Set_Progress_Percent(int index, double value, Point2D 
 	PlayerProgress[index] = (MainProgress / 100.0) * value;
 
 	if (PlayerProgress[index] != prog1) {
-		Advance_Milestone(index, pt);
-		if (Box.Is_Shown()) {
-			Box.Set_Fraction(Get_Current_Progress(index));
-		} else {
-			Display_Progress(pt);
-		}
+		Progress_Changed(pt);
 	}
 }
 
@@ -350,32 +368,55 @@ void ProgressScreenClass::Add_Progress_Percent(int index, double value, Point2D 
 	PlayerProgress[index] += (MainProgress / 100.0) * value;
 
 	if (PlayerProgress[index] != prog1) {
-		Advance_Milestone(index, pt);
-		if (Box.Is_Shown()) {
-			Box.Set_Fraction(Get_Current_Progress(index));
-		} else {
-			Display_Progress(pt);
-		}
+		Progress_Changed(pt);
 	}
 }
 
 
 /// <summary>
-/// Shows the progress notice in place of the full-screen progress display. Initialize()
-/// calls it when the caller asks for the notice.
+/// Carries out what a moved gauge asks for: the job may not be more than finished, the
+/// messages it has just passed are announced, and the screen is drawn again.
+/// </summary>
+/// <param name="pt">The screen position the caller asked the bars be drawn at.</param>
+void ProgressScreenClass::Progress_Changed(Point2D pt)
+{
+	for (int i = 0; i < PlayerCount; i++) {
+		if (PlayerProgress[i] > MainProgress) {
+			PlayerProgress[i] = MainProgress;
+		}
+	}
+
+	if (pt == Point2D(-1,-1)) {
+		Announce_Milestones();
+	}
+
+	if (IsOverlay) {
+		UI_Progress_Wait_Set_Progress(Get_Current_Progress(0));
+	} else {
+		Display_Progress(pt);
+	}
+}
+
+
+/// <summary>
+/// Opens the progress screen.
+/// Initialize() calls this routine when the caller asks for the windowed presentation
+/// rather than the full screen one.
 /// </summary>
 void ProgressScreenClass::Begin_Dialog(void)
 {
-	if (Box.Show("Working - Please Wait", true)) {
-		Box.Set_Fraction(0.0);
-	}
+	IsOverlay = UI_Progress_Wait_Open();
 }
 
 
 /// <summary>
-/// Takes the progress notice down. It is harmless to call when none was shown.
+/// Takes down the progress screen.
+/// It is harmless to call this routine when no screen was ever opened.
 /// </summary>
 void ProgressScreenClass::End_Dialog(void)
 {
-	Box.Hide();
+	if (IsOverlay) {
+		UI_Progress_Wait_Close();
+		IsOverlay = false;
+	}
 }

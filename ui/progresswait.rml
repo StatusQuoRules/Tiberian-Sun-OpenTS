@@ -1,0 +1,14 @@
+<rml>
+<head>
+	<title>Working</title>
+	<link type="text/rcss" href="optionsbase.rcss"/>
+	<link type="text/rcss" href="progresswait.rcss"/>
+	<link type="text/rcss" href="nod-theme.rcss"/>
+</head>
+<body class="nod-menu" data-model="progresswait">
+	<div id="dialog" class="panel">
+		<div id="text">{{ caption }}</div>
+		<div id="frame"><surface src="progressbar"/></div>
+	</div>
+</body>
+</rml>

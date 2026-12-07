@@ -1,0 +1,38 @@
+<rml>
+<head>
+	<title>Main menu</title>
+	<link type="text/rcss" href="optionsbase.rcss"/>
+	<link type="text/rcss" href="mainmenu.rcss"/>
+	<link type="text/rcss" href="nod-theme.rcss"/>
+</head>
+<body class="nod-menu" data-model="mainmenu" data-event-keydown="key()" data-event-textinput="typed()">
+	<div id="tibglow"></div>
+	<div id="vignette"></div>
+	<div id="dialog" class="panel raised">
+		<div class="rivet" id="rivet-tl"></div><div class="rivet" id="rivet-tr"></div>
+		<div class="rivet" id="rivet-bl"></div><div class="rivet" id="rivet-br"></div>
+		<div id="glowline"></div>
+		<div data-if="!choosingroamside">
+			<div id="menu-title">TIBERIAN SUN</div>
+			<div id="menu-sub">KANE LIVES &#183; V33</div>
+			<div class="button" id="campaign" data-event-click="press('campaign')">New Campaign</div>
+			<div class="button" id="missions" data-event-click="press('missions')">Mission Select</div>
+			<div class="button" id="mods" data-event-click="press('mods')">{{ modsname }}</div>
+			<div class="button" id="load" data-class-disabled="!canload" data-event-click="press('load')">Load Mission</div>
+			<div class="button" id="multiplayer" data-event-click="press('multiplayer')">Skirmish</div>
+			<div class="button" id="roam" data-event-click="press('roam')">Roam Mode</div>
+			<div class="button" id="intro" data-event-click="press('intro')">Intro / Sneak Peek</div>
+			<div class="button" id="options" data-event-click="press('options')">Options</div>
+			<div class="button" id="exit" data-event-click="press('exit')">Exit Game</div>
+		</div>
+		<div data-if="choosingroamside">
+			<div id="menu-title">ROAM MODE</div>
+			<div id="menu-sub">CHOOSE YOUR SIDE</div>
+			<div class="button roam-nod" data-event-click="press('roam-nod')">Nod</div>
+			<div class="button roam-gdi" data-event-click="press('roam-gdi')">GDI</div>
+			<div class="button roam-back" data-event-click="press('roam-back')">Back</div>
+		</div>
+	</div>
+	<div id="scanlines"></div>
+</body>
+</rml>

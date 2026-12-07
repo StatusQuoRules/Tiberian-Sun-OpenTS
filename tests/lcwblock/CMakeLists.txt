@@ -16,5 +16,4 @@ opents_add_test(LcwBlock
         xstraw.cpp
     DEFINITIONS WIN32 _WINDOWS _MBCS NOMINMAX
     FLOAT
-    DOCTEST
 )

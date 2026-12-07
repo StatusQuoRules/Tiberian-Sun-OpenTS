@@ -98,6 +98,7 @@
 #include "always.h"
 
 #include "object.h"
+#include "chaos.h"
 
 #include "_logic.h"
 #include "_map.h"
@@ -1070,7 +1071,7 @@ bool ObjectClass::Select(void)
 	if (CurrentObject.Count() > 0) {
 		HouseClass * tryhptr = Owner_HouseClass();
 		HouseClass * oldhptr = CurrentObject[0]->Owner_HouseClass();
-		if (oldhptr->Is_Player_Commanded() != tryhptr->Is_Player_Commanded() || !oldhptr->Is_Player_Commanded()) {
+		if (oldhptr->Is_Player_Control() != tryhptr->Is_Player_Control() || !oldhptr->Is_Player_Control()) {
 			Unselect_All();
 		}
 	}
@@ -2023,7 +2024,14 @@ double ObjectClass::Get_Health_Ratio(void) const
 {
 	assert(this != NULL);
 
-	return((double)Strength / Class_Of()->MaxStrength);
+	int cap = Class_Of()->MaxStrength;
+	if (V29ChaosClass::Is_Active()) {
+		cap = V29ChaosClass::Strength_Cap(this);
+	}
+	if (cap < 1) {
+		cap = 1;
+	}
+	return((double)Strength / cap);
 }
 
 
@@ -2038,7 +2046,11 @@ void ObjectClass::Set_Health_Ratio(double health)
 	assert(this != NULL);
 
 	if (health > 0) {
-		Strength = (int)(Class_Of()->MaxStrength * health);
+		int cap = Class_Of()->MaxStrength;
+		if (V29ChaosClass::Is_Active()) {
+			cap = V29ChaosClass::Strength_Cap(this);
+		}
+		Strength = (int)(cap * health);
 		if (Strength == 0) Strength = 1;
 	} else {
 		Strength = 0;

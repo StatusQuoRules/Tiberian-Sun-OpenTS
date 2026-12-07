@@ -1,31 +1,16 @@
 ---
 key: Technician
-summary: The InfantryType a crewed object leaves as its survivor when its house has no side, and sometimes when it is armed.
+summary: The InfantryType that leaves a civilian object, and occasionally an armed one, in place of the ordinary crew.
 see_also: ["system:capture", Crew, Crewed]
 when_omitted:
   kind: value
   value: none
 ---
 
-A [`Crewed=yes`](/keys/crewed/) structure or vehicle produces this type as a survivor in two cases:
+An object whose owning house belongs to no side yields this type for every survivor it produces. An object whose house does belong to a side yields it on a 15% roll, and only while the object carries a primary weapon. Both tests are on the object producing the survivor rather than on the survivor, and both are taken afresh for each one. Everything else falls to [`Crew`](/keys/crew/), and the one-in-four `[General]` [`Engineer`](/keys/engineer/#scope-global-rules) roll an uncaptured building-producing structure takes runs ahead of both.
 
-- its owning house names no [`Side=`](/keys/side/#scope-housetype), in which case every survivor is of this type;
-- its owning house names a side and the object has a primary weapon, in which case each survivor is of this type on a 15% roll.
+The flag the label rides on does a little more than label: it also bars the soldier from being picked up as a civilian evacuee and leaves it out of its house's infantry tally. A structure's survivor is displayed under the engine's "Technician" string whenever its own type is [`Nominal=yes`](/keys/nominal/), whichever of the three types produced it; a sold structure marks every survivor that way and a destroyed one only while it has build-up artwork. A vehicle's escaping crew is never marked.
 
-Before either test, a structure that builds structures and has never been captured takes a one-in-four roll for the `[General]` [`Engineer`](/keys/engineer/#scope-global-rules) type. Other survivors are [`Crew`](/keys/crew/). The `Crew` page gives the full order.
-
-Each survivor is chosen separately, so one object can leave a mix of types.
-
-Every country in the stock rules names a side, so the first case arises only for a country that a mod leaves without one.
-
-A survivor whose type is [`Nominal=yes`](/keys/nominal/) can be marked as a technician, whether its type came from this key, `Crew` or `Engineer`:
-
-- A sold structure marks every such survivor.
-- A destroyed structure marks such survivors only if it has build-up artwork.
-- A vehicle's escaping crew is never marked.
-
-A marked survivor is named with the game's "Technician" text, cannot be picked up as a civilian evacuee, and is not counted among its house's infantry.
-
-:::danger[Name a type here, or selling a crewed structure can crash]
-With no type named, selling a structure crashes the game whenever one of its survivors would be of this type. That happens on 15% of the survivors of an armed `Crewed=yes` structure, and on every survivor of one whose house names no side. A destroyed structure skips that survivor instead. The stock rules name `CTECH`.
+:::danger[Leaving this unset can end a sale]
+The value starts as no type at all, and the survivor loop a sale runs reads each pick before testing it for nothing. An armed [`Crewed=yes`](/keys/crewed/) structure reaches this type on 15% of its survivors, and one owned by a house that belongs to no side reaches it on every one.
 :::

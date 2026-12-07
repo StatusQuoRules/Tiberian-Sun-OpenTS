@@ -51,6 +51,7 @@
 #include "bench.h"
 #include "building.h"
 #include "builtype.h"
+#include "cctooltip.h"
 #include "data.h"
 #include "draw.h"
 #include "globals.h"
@@ -59,7 +60,6 @@
 #include "mixfile.h"
 #include "savestream.h"
 #include "surface.h"
-#include "uitooltip.h"
 
 #include "bench.hh"
 
@@ -475,6 +475,12 @@ void PowerClass::Add_Pip(void)
  *=============================================================================================*/
 void PowerClass::AI(KeyNumType &input, Point2D const &xy)
 {
+	Update_Power_Bar();
+	BASECLASS::AI(input, xy);
+}
+
+void PowerClass::Update_Power_Bar()
+{
 	if (Map.IsSidebarActive) {
 
 		if (!HasChanged && FlashCount > 0) {
@@ -563,8 +569,6 @@ void PowerClass::AI(KeyNumType &input, Point2D const &xy)
 			}
 		}
 	}
-
-	BASECLASS::AI(input, xy);
 }
 
 

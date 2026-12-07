@@ -77,6 +77,7 @@
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
 #include "always.h"
+#include "chaos.h"
 
 #include "foot.h"
 
@@ -1405,7 +1406,6 @@ int FootClass::Do_MISSION_GUARD_AREA(void)
 			}
 			Random_Animate();
 		} else {
-			Assign_Destination(NULL);
 			Approach_Target();
 		}
 	}
@@ -1512,10 +1512,19 @@ bool FootClass::Unlimbo(Coord const & coord, Dir256 dir)
  *=============================================================================================*/
 ResultType FootClass::Take_Damage(int & damage, int distance, WarheadTypeClass const * warhead, TechnoClass * source, bool forced, bool no_crew)
 {
+	bool v29_was_standing = IsActive && IsDown && !IsInLimbo && Strength > 0;
+	Coord v29_coord = v29_was_standing ? Get_Coord() : COORD_NONE;
+	int v29_tiberium = v29_was_standing ? (int)Map[v29_coord.As_Cell()].Tiberium_Type_Here() : (int)TIBERIUM_NONE;
+
 	ResultType result = BASECLASS::Take_Damage(damage, distance, warhead, source, forced, no_crew);
 
 	if (result == RESULT_ALREADY_DESTROYED) {
 		return(result);
+	}
+
+	/* V29: anything destroyed on Tiberium rises again as a baby visceroid (skirmish). */
+	if (result == RESULT_DESTROYED && v29_was_standing) {
+		V29ChaosClass::Note_Death(this, v29_coord, v29_tiberium);
 	}
 
 	if (result != RESULT_NONE && Team) {
@@ -2351,15 +2360,7 @@ int FootClass::Do_MISSION_ENTER(void)
 		*/
 		if (!Move_To_Object_Nearby()) {
 			if (NavCom == NULL || NavCom->RTTI != RTTI_UNIT && NavCom->RTTI != RTTI_AIRCRAFT) {
-
-				// A harvester that lost its refinery goes back to harvesting, where a player's would stand guard.
-				if (RTTI == RTTI_UNIT && (static_cast<UnitClass *>(this)->Class->IsToHarvest || static_cast<UnitClass *>(this)->Class->IsToVeinHarvest)) {
-					Assign_Target(NULL);
-					Assign_Destination(NULL);
-					Assign_Mission(MISSION_HARVEST);
-				} else {
-					Enter_Idle_Mode();
-				}
+				Enter_Idle_Mode();
 			}
 		}
 		Commence();
@@ -2553,7 +2554,7 @@ int FootClass::Rescue_Mission(AbstractClass * tarcom)
  *=============================================================================================*/
 void FootClass::Death_Announcement(TechnoClass const * ) const
 {
-	if (IsOwnedByPlayer && !TClass->IsInsignificant) {
+	if (IsOwnedByPlayer) {
 		LastRadarEventCell = Destination_Coord().As_Cell();
 		Speak(VOX_UNIT_LOST);
 	}
@@ -2668,7 +2669,7 @@ void FootClass::Detach(AbstractClass const * target, bool all)
 	*/
 	if (NavCom == target) {
 		CellClass * cptr;
-		if (all || !target->Is_Techno() || (cptr = &Map[target->Center_Coord()], !cptr->Is_Sensed(House))) {
+		if (all || !target->Is_Techno() || (cptr = &Map[target->Center_Coord()], !cptr->Is_Sensed(House->HeapID))) {
 			NavCom = NULL;
 		}
 		//Restore_Mission();
@@ -3300,7 +3301,11 @@ void FootClass::AI(void)
 						step = std::max(step, 1);
 						Strength += step;
 						if (HealthRatio > Rule->ConditionGreen) {
-							Strength = Techno_Type_Class()->MaxStrength;
+							int cap = Techno_Type_Class()->MaxStrength;
+							if (V29ChaosClass::Is_Active()) {
+								cap = V29ChaosClass::Strength_Cap(this);
+							}
+							Strength = cap;
 						}
 					}
 				}
@@ -3798,7 +3803,8 @@ void FootClass::Draw_Action_Line(void) const
 		return;
 	}
 
-	bool queueing = Keyboard->Down(Options.KeyQueueMove1) || Keyboard->Down(Options.KeyQueueMove2);
+	bool queueing = Keyboard->Down(Options.KeyQueueMove1) || Keyboard->Down(Options.KeyQueueMove2)
+		|| Keyboard->Down(Options.KeySelect1) || Keyboard->Down(Options.KeySelect2);
 	if (!UIControls.IsAlwaysShowActionLines && ActionLineTimer.Value() <= 0 && !queueing) {
 		return;
 	}
@@ -4082,7 +4088,7 @@ bool FootClass::Tiberium_Check(Cell & center)
 	*/
 	if (!Map.In_Local_Radar(center)) return(false);
 
-	if ((Session.Type != GAME_NORMAL || (!IsOwnedByPlayer || !Map.Is_Shrouded(center.As_Coord(Map.Get_Height_GL(center)), House)))) {
+	if ((Session.Type != GAME_NORMAL || (!IsOwnedByPlayer || !Map.Is_Shrouded(center.As_Coord(Map.Get_Height_GL(center)))))) {
 		if (!Map.Is_Same_Cell_Zone(Destination_Coord().As_Cell(), center, TClass->MZone, Is_Moving_Onto_Bridge(), false, false)) return(false);
 		CellClass * cptr = &Map[center];
 		if (!Can_Enter_Cell(cptr) && cptr->Land_Type() == LAND_TIBERIUM) {
@@ -4394,7 +4400,7 @@ bool FootClass::Weed_Check(Cell & center, int x, int y)
 	 */
 	center = cell;
 
-	if ((Session.Type != GAME_NORMAL || (!IsOwnedByPlayer || !Map.Is_Shrouded(center.As_Coord(Map.Get_Height_GL(center)), House)))) {
+	if ((Session.Type != GAME_NORMAL || (!IsOwnedByPlayer || !Map.Is_Shrouded(center.As_Coord(Map.Get_Height_GL(center)))))) {
 		if (!Map.Is_Same_Cell_Zone(Destination_Coord().As_Cell(), center, TClass->MZone, Is_Moving_Onto_Bridge(), false, false)) return(false);
 		CellClass * cptr = &Map[center];
 		if (!Can_Enter_Cell(cptr) && cptr->Land_Type() == LAND_WEEDS && cptr->OverlayData >= OVERLAYDATA_FIRST_SOLID_VEIN) {
@@ -4572,7 +4578,7 @@ ActionType FootClass::What_Action(ObjectClass const * target, bool disallow_forc
 ActionType FootClass::Transport_Enter_Action(ObjectClass const * object, ActionType action) const
 {
 	if (object == NULL || object == this) return(action);
-	if (!House->Is_Ally(object) || !House->Is_Player_Commanded()) return(action);
+	if (!House->Is_Ally(object) || !House->Is_Player_Control()) return(action);
 	if (::Dynamic_Cast<TechnoClass const *>(object) == NULL) return(action);
 
 	TechnoTypeClass const * tclass = object->TClass;

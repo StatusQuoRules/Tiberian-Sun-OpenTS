@@ -9,19 +9,15 @@ when_omitted:
   note: No light shape is loaded and the object contributes nothing to the lighting pass.
 ---
 
-`AlphaImage=` names a shape that lights the map around each object of the type. The value is a filename without its extension: the engine loads `<value>.SHP` when it reads the type. A type that never names a shape gets no light, and an empty value in a later file does not remove a shape that an earlier file named. Unlike the object's own artwork, the shape is named here directly and not through the [Image ID](/keys/image/).
+The value is a filename without its extension, and only a non-empty value is taken. The named `<value>.SHP` is loaded once with the rules and attached to each object of the type as it is placed on the map: the shape is centered on the object and its pixels are blended into the lighting buffer, brightening whatever is drawn underneath. The light is removed with the object it belongs to.
 
 ```ini title="rules.ini"
 [MYLAMP] ; a BuildingType
-AlphaImage=MYGLOW ; MYGLOW.SHP lights the ground around the lamp
+AlphaImage=MYGLOW ; MYGLOW.SHP brightens the ground around it
 ```
 
-The shape is centered on the object and changes the brightness of everything drawn under it. Each pixel's palette index sets the change at that spot: `127` leaves the brightness as it is, higher indexes brighten and lower ones darken.
-
-The light is placed when the object enters the map, and removed when the object leaves it by being destroyed, sold, or loaded into a transport. The light is also removed when the object is captured or starts to cloak. An object that comes back onto the map gets a new light at its new position, and that is the only way a removed light returns.
-
-An overlay or a smudge never gets a light, because it becomes part of its cell as it is placed.
+Unlike the object's own artwork, this shape is not selected through the [Image ID](/keys/image/) — it is named here directly.
 
 :::caution[The light does not travel with a moving object]
-Give `AlphaImage=` to a structure or another object that stays put. The light stays where the object entered the map, so a vehicle drives out from under it and leaves it behind, for example at the factory it was built in.
+The shape's position is fixed where the object was placed and is never recalculated, so a vehicle drives out from under its own light and leaves it behind on the cell it started from.
 :::

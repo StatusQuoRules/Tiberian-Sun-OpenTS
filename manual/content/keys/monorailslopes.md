@@ -1,6 +1,6 @@
 ---
 key: MonorailSlopes
-summary: Parsed tile set of monorail ramp pieces that nothing reads.
+summary: Parsed tile set of monorail ramp pieces that nothing consults.
 no_effect: true
 see_also: [PavedRoadSlopes, DirtRoadSlopes]
 when_omitted:
@@ -9,4 +9,4 @@ when_omitted:
   note: No tile set is bound to the role.
 ---
 
-The theater binds this role to a tile set like any other `[General]` role, but nothing in the game uses it. Maps can still contain the set's tiles, which behave like any other tile.
+The value is resolved into a tile index along with the rest of the theater's roles and then read by nothing at all.

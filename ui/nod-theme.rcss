@@ -1,0 +1,208 @@
+@spritesheet nod-steel
+{
+	src: nod-frame.png;
+	nod-frame-outer: 0px 0px 128px 128px;
+	nod-frame-inner: 40px 40px 48px 48px;
+}
+
+body.nod-menu
+{
+	color: #f2ddd4;
+}
+
+.nod-menu .panel,
+.nod-menu .panel.raised
+{
+	border-color: #541813;
+	background-color: #130909;
+	decorator: ninepatch(nod-frame-outer, nod-frame-inner, 12dp) border-box,
+		vertical-gradient(#35171a #130909) padding-box;
+}
+
+.nod-menu .button
+{
+	font-family: LatoLatin;
+	font-size: 13dp;
+	color: #fff0e8;
+	border: 1dp #be4837;
+	border-radius: 3dp;
+	background-color: #241718;
+	decorator: vertical-gradient(#332325 #0d0809);
+}
+
+.nod-menu .button:hover,
+.nod-menu .button:focus
+{
+	border-color: #ff826d;
+	decorator: vertical-gradient(#b72e20 #410b08);
+}
+
+.nod-menu .button:active
+{
+	border-color: #ffb0a1;
+	decorator: vertical-gradient(#471310 #75241d);
+}
+
+.nod-menu .button.disabled,
+.nod-menu .button.disabled:hover
+{
+	color: #a49390;
+	border-color: #463333;
+	decorator: vertical-gradient(#302526 #20191a);
+}
+
+.nod-menu .caption,
+.nod-menu .check
+{
+	color: #f2ddd4;
+}
+
+.nod-menu .list
+{
+	background-color: #100b0ceb;
+	border-color: #794039;
+}
+
+.nod-menu .list .row
+{
+	color: #f8e6de;
+}
+
+.nod-menu .list .row:hover
+{
+	background-color: #472120;
+}
+
+.nod-menu .list .row.picked
+{
+	background-color: #792720;
+}
+
+.nod-menu .slider
+{
+	background-color: #160d0e;
+	border-color: #a85045;
+}
+
+.nod-menu .slider sliderbar,
+.nod-menu .list scrollbarvertical sliderbar
+{
+	border: 1dp #c7695e;
+	box-sizing: border-box;
+	decorator: vertical-gradient(#b1544a #492222);
+}
+
+.nod-menu .list scrollbarvertical sliderarrowdec,
+.nod-menu .list scrollbarvertical sliderarrowdec:active
+{
+	decorator: image(nod-up.png contain);
+}
+
+.nod-menu .list scrollbarvertical sliderarrowinc,
+.nod-menu .list scrollbarvertical sliderarrowinc:active
+{
+	decorator: image(nod-down.png contain);
+}
+
+.nod-menu .list scrollbarvertical sliderarrowdec:hover,
+.nod-menu .list scrollbarvertical sliderarrowinc:hover
+{
+	background-color: #66201c;
+}
+
+.nod-menu .nod-insignia
+{
+	position: absolute;
+	pointer-events: none;
+}
+
+.nod-menu .check
+{
+	decorator: image(nod-check.png contain left center);
+}
+
+.nod-menu .check.ticked
+{
+	decorator: image(nod-checked.png contain left center);
+}
+
+.nod-menu select,
+.nod-menu #name,
+.nod-menu #edit,
+.nod-menu select selectbox
+{
+	border-color: #9f483a;
+	background-color: #150b0c;
+}
+
+.nod-menu #name,
+.nod-menu #edit
+{
+	color: #f8e6de;
+}
+
+.nod-menu #category,
+.nod-menu #descriptionbox,
+.nod-menu #description,
+.nod-menu #capture,
+.nod-menu #category option,
+.nod-menu #category option:hover,
+.nod-menu #category option:checked
+{
+	color: #f2ddd4;
+	border-color: #9f483a;
+}
+
+.nod-menu #category option:checked
+{
+	background-color: #792720;
+}
+
+.nod-menu #category selectarrow,
+.nod-menu #category selectarrow:active,
+.nod-menu #side selectarrow,
+.nod-menu #side selectarrow:active,
+.nod-menu #color selectarrow,
+.nod-menu #color selectarrow:active
+{
+	decorator: image(nod-down.png contain);
+}
+
+.nod-menu #tracklist
+{
+	background-color: #120909d9;
+}
+
+.nod-menu #tracklist .track
+{
+	color: #f8e6de;
+}
+
+.nod-menu #tracklist .track:hover
+{
+	background-color: #44201e;
+}
+
+.nod-menu #tracklist .track.picked
+{
+	background-color: #792720;
+}
+
+.nod-menu #tracklist scrollbarvertical sliderbar
+{
+	border: 1dp #c7695e;
+	box-sizing: border-box;
+	decorator: vertical-gradient(#b1544a #492222);
+}
+
+.nod-menu #tracklist scrollbarvertical sliderarrowdec,
+.nod-menu #tracklist scrollbarvertical sliderarrowdec:active
+{
+	decorator: image(nod-up.png contain);
+}
+
+.nod-menu #tracklist scrollbarvertical sliderarrowinc,
+.nod-menu #tracklist scrollbarvertical sliderarrowinc:active
+{
+	decorator: image(nod-down.png contain);
+}

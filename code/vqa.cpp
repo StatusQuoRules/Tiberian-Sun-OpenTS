@@ -11,6 +11,7 @@
  * disclaimers apply; see LICENSE.md.
  ******************************************************************************/
 
+#include "hostclock.h"
 #include "always.h"
 
 #include "vqa.h"
@@ -21,7 +22,6 @@
 #include "goptions.h"
 #include "mixfile.h"
 #include "movies.h"
-#include "sdl/sdlwindow.h"
 #include "session.h"
 #include "unvqtblc.h"
 #include "vector.h"
@@ -33,8 +33,6 @@
 // lib includes here.
 #include "audio/audiomovie.h"
 
-#include <chrono>
-#include <thread>
 #include <unvq.h>
 #include <vqaplay.h>
 #include <vqaplayp.h>
@@ -46,9 +44,19 @@ intptr_t __cdecl VQACCFileHandler(VQAHandle * vqa, long action, void * buffer, l
 intptr_t __cdecl VQAEventHandler(VQAHandle * vqa, long action, void * buffer, long nbytes);
 intptr_t __cdecl VQAMemoryHandler(VQAHandle * vqa, long action, void * buffer, long nbytes);
 
-void VQA_Message_Handler(void)
+bool VQA_Message_Handler(void)
 {
-	Main_Window_Pump_Events();
+	MSG msg;
+
+	if (PeekMessage(&msg, NULL, 0, 0, PM_NOREMOVE)) {
+		if (GetMessage(&msg, NULL, 0, 0)) {
+			TranslateMessage(&msg);
+			DispatchMessage(&msg);
+		} else {
+			return(false);
+		}
+	}
+	return(true);
 }
 
 
@@ -199,7 +207,7 @@ VQAClass::VQAClass(char const * filename, int flags, VQA_SURF_LOCK_CALLBACK surf
 	SurfaceUnlockCallback = surface_unlock;
 	SurfaceDrawCallback = surface_draw;
 	IdleCallback = idle;
-	PauseOnFocusLoss = true;
+	PauseOnFocusLoss = !OptionsClass::SimulateWhileUnfocused;
 	IsFileOpen = false;
 
 	// Initially, vqa is not open.
@@ -521,8 +529,8 @@ int VQAClass::Play_VQA(int last_frame_to_play, bool nobreakout)
 		}
 
 		if (sleeping == true) {
-			if (!GameInFocus) {
-				std::this_thread::sleep_for(std::chrono::milliseconds(1000 / 30));
+			if (!GameInFocus && PauseOnFocusLoss) {
+				Host_Sleep((1000/30));
 				continue;
 			} else {
 				sleeping = false;
@@ -631,14 +639,15 @@ bool VQAClass::Advance_Frame(bool & finished)
 		IsAdvanceReady = true;
 	}
 
+	bool const can_play = GameInFocus || !PauseOnFocusLoss;
 	if (IsPaused == true) {
-		if (!Session.Play && SpecialDialog == SDLG_NONE && GameInFocus == true) {
+		if (!Session.Play && SpecialDialog == SDLG_NONE && can_play) {
 			IsPaused = false;
 			DebugString("VQAClass::Advance_Frame() - Unpause\n");
 		}
 	}
 
-	if (GameInFocus == true && !IsPaused) {
+	if (can_play && !IsPaused) {
 		int res = VQA_Play(Handle, VQAMODE_WALK, 0);
 		if (res >= VQAERR_OK) {
 			if (SurfaceDrawCallback) {

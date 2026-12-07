@@ -8,9 +8,7 @@ when_omitted:
   value: "0"
 ---
 
-How many times the body of a looping sound plays. The key takes effect only with `LOOP` in the sound's [`Control=`](/keys/control/). The attack plays once before the first cycle and the decay once after the last.
-
-`Loop=0` repeats the body until the game stops the sound, for example when its place scrolls out of range. The game stops it with a short fade, and its decay does not play.
+With `LOOP` in the sound's [`Control=`](/keys/control/), how many times the body plays; `0` plays it until the game ends the sound, as it does when a looping sound's source is destroyed or scrolls out of range. The attack plays once before the first cycle and the decay once after the last. Without `LOOP` the key has no effect.
 
 ```ini title="sound01.ini"
 [ALARM]
@@ -19,6 +17,4 @@ Control=LOOP ATTACK DECAY
 Loop=4
 ```
 
-Each play of `ALARM` plays `ALARMIN`, then `ALARM` four times, then `ALARMOUT`.
-
-When `Loop=` is absent or negative, [`LoopLimit=`](/keys/looplimit/) is read in its place.
+[`LoopLimit=`](/keys/looplimit/) is read when this key is absent.

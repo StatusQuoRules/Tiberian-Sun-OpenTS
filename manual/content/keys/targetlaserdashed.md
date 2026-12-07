@@ -7,6 +7,4 @@ when_omitted:
   value: "yes"
 ---
 
-Dashes are one pixel on and one off, and they swap places every game frame, so their flicker follows the game speed.
-
-The sighting laser is the line a firing vehicle with [`TargetLaser=yes`](/keys/targetlaser/) draws to where its shot is aimed. [Action lines](/systems/action-lines/) covers when it is drawn.
+The sighting laser is the line a firing vehicle with [`TargetLaser=yes`](/keys/targetlaser/) draws to where its shot is aimed. Its dashes are one pixel on and one off and step seven pixels along the line each game frame. [Action lines](/systems/action-lines/) covers when it is drawn.

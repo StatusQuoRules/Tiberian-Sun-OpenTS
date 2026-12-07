@@ -1,0 +1,13 @@
+<rml><head><title>Mission Select</title><link type="text/rcss" href="optionsbase.rcss"/><link type="text/rcss" href="missionselect.rcss"/><link type="text/rcss" href="nod-theme.rcss"/></head>
+<body class="nod-menu" data-model="missionselect" data-event-keydown="key()">
+<div id="browser" class="panel raised">
+<div id="title">MISSION SELECT</div>
+<div id="progress"><div id="progress-label">{{progresssummary}}</div><div id="progress-track"><div id="progress-fill" data-style-width="progresswidth"></div></div></div>
+<div id="tabs"><div class="tab" data-class-picked="group == 0" data-event-click="group(0)">TS · GDI</div><div class="tab" data-class-picked="group == 1" data-event-click="group(1)">TS · NOD</div><div class="tab" data-class-picked="group == 2" data-event-click="group(2)">FIRESTORM · GDI</div><div class="tab" data-class-picked="group == 3" data-event-click="group(3)">FIRESTORM · NOD</div></div>
+<div id="missions" class="list"><div class="row" data-for="entry : campaigns" data-class-picked="it_index == selected" data-event-click="pick(it_index)">{{entry.label}}<span class="completion" data-if="entry.hascompletion">WON{{entry.star}} · {{entry.completed}}</span></div></div>
+<div id="mission-mark" class="nod-insignia"></div>
+<div id="briefing">{{briefing}}</div>
+<div id="difficultylabel">Difficulty: {{difficultyname}}</div><input id="difficulty" class="slider" type="range" min="0" max="2" step="1" data-attr-value="difficulty" data-event-change="slide()"/>
+<div id="chaos" class="button" data-event-click="press('chaos')">{{chaosname}}</div><div id="kane" class="button" data-event-click="press('kane')">{{kanename}}</div>
+<div id="back" class="button" data-event-click="press('cancel')">Back</div><div id="play" class="button" data-class-disabled="selected &lt; 0" data-event-click="press('accept')">Play Mission</div>
+</div></body></rml>

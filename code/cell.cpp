@@ -75,6 +75,7 @@
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
 #include "always.h"
+#include "chaos.h"
 
 #include "cell.h"
 
@@ -138,10 +139,6 @@
 #include "tube.hh"
 
 #include <algorithm>
-#include <cmath>
-
-
-static OverlayType Tiberium_Overlay_Here(CellClass const & cell, TiberiumClass const & tiberium);
 
 
 /// <summary>
@@ -250,15 +247,15 @@ CellClass::CellClass(void) :
 	CellID(CELL_NONE),
 	IsPlot(false),
 	IsCursorHere(false),
-	IsMapped(),
-	IsVisible(),
-	IsFogMapped(),
-	IsFogVisible(),
+	IsMapped(false),
+	IsVisible(false),
+	IsFogMapped(false),
+	IsFogVisible(false),
 	IsWaypoint(false),
 	IsRadarCursor(false),
 	IsFlagged(false),
-	IsToShroud(),
-	IsToFog(),
+	IsToShroud(false),
+	IsToFog(false),
 	IsBridgeDeck(false),
 	IsUnderBridge(false),
 	IsBridgeTraversable(false),
@@ -299,9 +296,9 @@ CellClass::CellClass(void) :
 	Tube(-1),
 	ShadowFrame(-2),
 	FogFrame(-2),
-	CloakCount(),
-	SensorCount(),
-	OccupiedBy(),
+	CloakedBy(0),
+	SensedBy(0),
+	OccupiedBy(0),
 	Intensity(0x10000),
 	Ambient(0),
 	Brightness(NORMAL_LIGHT),
@@ -451,24 +448,23 @@ void CellClass::Cell_Color(RGBClass & lowcolor, RGBClass & highcolor) const
 		if (tib != TIBERIUM_NONE) {
 			TiberiumClass * tiberium = Tiberiums[tib];
 
-			// A slope the set draws nothing on still takes the color of one of its flat overlays.
-			OverlayType index = Tiberium_Overlay_Here(*this, *tiberium);
-			if (index == OVERLAY_NONE) {
-				index = OverlayType(tiberium->Overlay->HeapID + CellID.X * CellID.Y % tiberium->Variety);
+			int index;
+			if (Ramp != 0) {
+				index = tiberium->Variety + tiberium->Overlay->HeapID + tiberium->RampVariety / 4 * (Ramp - 1) + CellID.X * CellID.Y % (tiberium->RampVariety / 4);
+			} else {
+				index = tiberium->Overlay->HeapID + CellID.X * CellID.Y % tiberium->Variety;
 			}
 
 			ShapeSet * shape = (ShapeSet *)OverlayTypes[index]->Get_Image_Data();
-			if (shape != NULL) {
-				RGBClass color = shape->Get_Color(OverlayData);
+			RGBClass color = shape->Get_Color(OverlayData);
 
-				if ((Overlay >= OVERLAY_TIBERIUM2_01 && Overlay <= OVERLAY_TIBERIUM2_12) ||
-					(Overlay >= OVERLAY_TIBERIUM3_01 && Overlay <= OVERLAY_TIBERIUM3_12)) {
-					color = RGBClass(color.Get_Red(), color.Get_Blue(), color.Get_Green());
-				}
-
-				highcolor = lowcolor = color;
-				return;
+			if ((Overlay >= OVERLAY_TIBERIUM2_01 && Overlay <= OVERLAY_TIBERIUM2_12) ||
+				(Overlay >= OVERLAY_TIBERIUM3_01 && Overlay <= OVERLAY_TIBERIUM3_12)) {
+				color = RGBClass(color.Get_Red(), color.Get_Blue(), color.Get_Green());
 			}
+
+			highcolor = lowcolor = color;
+			return;
 		}
 	}
 
@@ -786,7 +782,7 @@ bool CellClass::Is_Clear_To_Build(SpeedType loco, BuildingTypeClass * what, Hous
 
 	/*
 	**	Walls are always considered to block the terrain for general passability
-	**	purposes. In normal game mode, an overlay blocks building unless it is buildable over.
+	**	purposes. In normal game mode, all overlays are not buildable.
 	*/
 	if (Overlay != OVERLAY_NONE) {
 		HouseClass * owner = NULL;
@@ -823,7 +819,7 @@ bool CellClass::Is_Clear_To_Build(SpeedType loco, BuildingTypeClass * what, Hous
 			}
 		}
 
-		if (OverlayTypes[Overlay]->IsWall || (!Debug_Map && !OverlayTypes[Overlay]->Can_Build_Over())) {
+		if (!Debug_Map || OverlayTypes[Overlay]->IsWall) {
 			return(false);
 		}
 	}
@@ -1203,20 +1199,6 @@ void CellClass::Set_Wall_Owner(void)
 			}
 		}
 		Owner = owner;
-	}
-}
-
-
-/// <summary>
-/// Removes Tiberium a map placed on a corner, steep or double slope. Call it after the overlays
-/// are read and before the Tiberium growth and spread lists are built.
-/// </summary>
-void CellClass::Remove_Steep_Slope_Tiberium(void)
-{
-	if (Overlay != OVERLAY_NONE && OverlayTypes[Overlay]->IsTiberium && ITType != ISOTILE_NONE && ITType < IsometricTileTypes.Count()
-		&& IsometricTileTypes[ITType]->Ramp_Type(SubTile) > RAMP_SOUTH) {
-		Overlay = OVERLAY_NONE;
-		OverlayData = 0;
 	}
 }
 
@@ -1774,13 +1756,10 @@ void CellClass::Occupy_Down(ObjectClass * object, bool bridge)
 
 	/*
 	**	If being placed down on a visible square, then flag this
-	**	techno object as being revealed to each player who sees it.
+	**	techno object as being revealed to the player.
 	*/
-	for (int index = 0; index < Houses.Count(); index++) {
-		HouseClass * house = Houses[index];
-		if (house->Is_Player_View() && (Session.Type != GAME_NORMAL || (!Map.Is_Shrouded(Cell_Coord(), house) && !Map.Is_Fogged(Cell_Coord(), house)))) {
-			object->Revealed(house);
-		}
+	if (!Map.Is_Shrouded(Cell_Coord()) && !Map.Is_Fogged(Cell_Coord()) || Session.Type != GAME_NORMAL) {
+		object->Revealed(PlayerPtr);
 	}
 
 	/*
@@ -2181,33 +2160,15 @@ void CellClass::Draw_Fog_Shape(Point2D const & drawpoint, Rect const & cliprect,
 }
 
 
-/// <summary>
-/// The overlay that draws this type's Tiberium in the cell, or OVERLAY_NONE where its set has
-/// no artwork for the cell's slope.
-/// </summary>
-static OverlayType Tiberium_Overlay_Here(CellClass const & cell, TiberiumClass const & tiberium)
+static ShapeSet const * Tiberium_Overlay_Image(CellClass const & cell, TiberiumClass const & tiberium)
 {
 	int overlay = tiberium.Overlay->HeapID;
 	if (cell.Ramp != RAMP_NONE) {
-		if (cell.Ramp > RAMP_SOUTH || tiberium.RampVariety < 4) {
-			return(OVERLAY_NONE);
-		}
-
 		overlay += tiberium.Variety
 			+ tiberium.RampVariety / 4 * (cell.Ramp - 1)
 			+ cell.CellID.X * cell.CellID.Y % (tiberium.RampVariety / 4);
 	} else {
 		overlay += cell.CellID.X * cell.CellID.Y % tiberium.Variety;
-	}
-	return(OverlayType(overlay));
-}
-
-
-static ShapeSet const * Tiberium_Overlay_Image(CellClass const & cell, TiberiumClass const & tiberium)
-{
-	OverlayType const overlay = Tiberium_Overlay_Here(cell, tiberium);
-	if (overlay == OVERLAY_NONE) {
-		return(NULL);
 	}
 	return((ShapeSet const *)OverlayTypes[overlay]->Get_Image_Data());
 }
@@ -2532,7 +2493,7 @@ void CellClass::Wipe_Depth(Point2D const & point, Rect const & cliprect)
 /// <param name="cliprect">The clipping rectangle to draw within.</param>
 void CellClass::Draw_Shroud_And_Fog(Point2D const & point, Rect const & cliprect)
 {
-	ShadowFrame = TacticalMap->Cell_Shadow(CellID, false, PlayerPtr);
+	ShadowFrame = TacticalMap->Cell_Shadow(CellID, false);
 
 	int shadow_frame = ShadowFrame;
 	if (shadow_frame == -2) {
@@ -2543,7 +2504,7 @@ void CellClass::Draw_Shroud_And_Fog(Point2D const & point, Rect const & cliprect
 
 	Draw_Shroud_Or_Fog_Shape(point, cliprect, shadow_frame);
 
-	FogFrame = TacticalMap->Cell_Shadow(CellID, true, PlayerPtr);
+	FogFrame = TacticalMap->Cell_Shadow(CellID, true);
 
 	if (!Scen->Special.IsFogOfWar || Session.ObiWan) {
 		return;
@@ -2895,6 +2856,7 @@ int CellClass::Reduce_Tiberium(int levels)
 		} else {
 			PassabilityType passability = Passability;
 			Overlay = OVERLAY_NONE;
+			V29ChaosClass::Note_Tiberium_Cleared(CellID, tibtype);
 			reducer = OverlayData;
 			OverlayData = 0;
 			Recalc_Attributes();
@@ -3202,21 +3164,6 @@ BuildingClass * CellClass::Get_Gate(void) const
 }
 
 
-// The scenario's clear-tile pattern, picked from the visual random numbers at its first use.
-static bool ClearIconPatternBuilt = false;
-static int ClearIconPattern[64];
-
-
-/// <summary>
-/// Makes the next Clear_Icon call build the clear-tile pattern again, from the visual random
-/// numbers current at that call, as the first call in a new process does.
-/// </summary>
-void CellClass::Reset_Clear_Icon_Pattern(void)
-{
-	ClearIconPatternBuilt = false;
-}
-
-
 /***********************************************************************************************
  * CellClass::Clear_Icon -- Calculates what the clear icon number should be.                   *
  *                                                                                             *
@@ -3238,18 +3185,20 @@ void CellClass::Reset_Clear_Icon_Pattern(void)
  *=============================================================================================*/
 int CellClass::Clear_Icon(IsometricTileType type, int seq_length) const
 {
+	static bool _init = false;
 	static int _small_pattern[16] = { 0, 1, 2, 3, 3, 2, 1, 0, 2, 3, 0, 1, 1, 0, 3, 2 };
+	static int _large_pattern[64];
 	static Point2D _adjacent_icon[8] = {
 		{-1,-1}, {0,-1}, {1,-1}, {-1,0}, {1,0}, {-1,1}, {0,1}, {1,1}
 	};
 
-	if (!ClearIconPatternBuilt) {
-		ClearIconPatternBuilt = true;
-		memset(ClearIconPattern, 0xFF, sizeof(ClearIconPattern));
+	if (!_init) {
+		_init = true;
+		memset(_large_pattern, 0xFF, sizeof(_large_pattern));
 
-		for (int i = 0; i < ARRAY_SIZE(ClearIconPattern); ++i) {
+		for (int i = 0; i < ARRAY_SIZE(_large_pattern); ++i) {
 			int random = -1;
-			for (int j = 0; j < ARRAY_SIZE(ClearIconPattern); j++) {
+			for (int j = 0; j < ARRAY_SIZE(_large_pattern); j++) {
 				random = NonCriticalRandomNumber() & 7;
 				bool duplicate = false;
 
@@ -3259,7 +3208,7 @@ int CellClass::Clear_Icon(IsometricTileType type, int seq_length) const
 					if (num < 0) num += 64;
 					if (num >= 64) num -= 64;
 
-					if (ClearIconPattern[num] == random) {
+					if (_large_pattern[num] == random) {
 						duplicate = true;
 						break;
 					}
@@ -3269,7 +3218,7 @@ int CellClass::Clear_Icon(IsometricTileType type, int seq_length) const
 					break;
 				}
 			}
-			ClearIconPattern[i] = random;
+			_large_pattern[i] = random;
 		}
 	}
 
@@ -3287,7 +3236,7 @@ int CellClass::Clear_Icon(IsometricTileType type, int seq_length) const
 	if (seq_length <= 4) {
 		return(_small_pattern[(cell.X & 0x03) | ((cell.Y & 0x03) << 2)]);
 	} else {
-		return(ClearIconPattern[(cell.X & 0x07) + ((cell.Y & 0x07) << 3)]);
+		return(_large_pattern[(cell.X & 0x07) + ((cell.Y & 0x07) << 3)]);
 	}
 }
 
@@ -3585,7 +3534,7 @@ bool CellClass::Goodie_Check(FootClass * object)
 					break;
 
 				case CRATE_ARMOR:
-					if (!Rule->IsArmorCrateStacking && object->ArmorBias != 1) powerup = CRATE_MONEY;
+					if (object->ArmorBias != 1) powerup = CRATE_MONEY;
 					break;
 
 				case CRATE_SPEED:
@@ -3593,7 +3542,7 @@ bool CellClass::Goodie_Check(FootClass * object)
 					break;
 
 				case CRATE_FIREPOWER:
-					if ((!Rule->IsFirepowerCrateStacking && object->FirepowerBias != 1) || !object->Is_Weapon_Equipped()) powerup = CRATE_MONEY;
+					if (object->FirepowerBias != 1 || !object->Is_Weapon_Equipped()) powerup = CRATE_MONEY;
 					break;
 
 				case CRATE_REVEAL:
@@ -3718,8 +3667,8 @@ bool CellClass::Goodie_Check(FootClass * object)
 			*/
 			case CRATE_DARKNESS:
 				DebugString("Crate at %d,%d contains 'shroud'\n", CellID.X, CellID.Y);
-				if (object->House->Player_View() != NULL) {
-					Map.Shroud_The_Map(object->House->Player_View());
+				if (object->House->Is_Player_Control()) {
+					Map.Shroud_The_Map();
 				}
 				break;
 
@@ -3728,8 +3677,8 @@ bool CellClass::Goodie_Check(FootClass * object)
 			*/
 			case CRATE_REVEAL:
 				DebugString("Crate at %d,%d contains 'reveal'\n", CellID.X, CellID.Y);
-				if (object->House->Player_View() != NULL) {
-					Map.Reveal_The_Map(object->House->Player_View());
+				if (object->House->Is_Player_Control()) {
+					Map.Reveal_The_Map();
 				}
 				break;
 
@@ -3835,7 +3784,7 @@ bool CellClass::Goodie_Check(FootClass * object)
 crate_money:
 				DebugString("Crate at %d,%d contains money\n", CellID.X, CellID.Y);
 				if (!force_money) {
-					force_money = Random_Pick((int)data, (int)data + std::max(Rule->CrateMoneyBonus, 0));
+					force_money = Random_Pick((int)data, (int)data+900);
 				}
 				if (!object->House->Is_Player_Control() || Session.Type != GAME_NORMAL) {
 					object->House->Refund_Money(force_money);
@@ -3904,9 +3853,9 @@ crate_money:
 						((TechnoClass *)obj)->TClass->IsTrainable && Distance(Cell_Coord(), obj->Center_Coord()) < Rule->CrateRadius) {
 						for (int count = 0; count < data; count++) {
 							VeterancyClass * vet = &((TechnoClass *)obj)->Veterancy;
-							if (vet->Is_Veteran()) vet->Set_Elite();
-							if (vet->Is_Rookie()) vet->Set_Veteran();
-							if (vet->Is_Dumbass()) vet->Set_Rookie();
+							if (vet->Is_Veteran()) vet->Set_Elite(true);
+							if (vet->Is_Rookie()) vet->Set_Veteran(true);
+							if (vet->Is_Dumbass()) vet->Set_Rookie(true);
 						}
 					}
 				}
@@ -3952,13 +3901,8 @@ crate_money:
 				for (index = 0; index < DisplayClass::Layer[LAYER_GROUND].Count(); index++) {
 					ObjectClass * obj = DisplayClass::Layer[LAYER_GROUND][index];
 
-					if (obj != NULL && obj->Is_Techno() && Distance(Cell_Coord(), obj->Center_Coord()) < Rule->CrateRadius && (Rule->IsArmorCrateStacking || ((TechnoClass *)obj)->ArmorBias == 1)) {
-						double val = Rule->IsArmorCrateStackingAdditive
-							? ((TechnoClass *)obj)->ArmorBias + data
-							: ((TechnoClass *)obj)->ArmorBias * data;
-						if (Rule->IsArmorCrateStackingAdditive && (!std::isfinite(val) || val <= 0)) {
-							continue;
-						}
+					if (obj != NULL && obj->Is_Techno() && Distance(Cell_Coord(), obj->Center_Coord()) < Rule->CrateRadius && ((TechnoClass *)obj)->ArmorBias == 1) {
+						double val = ((TechnoClass *)obj)->ArmorBias * data;
 						((TechnoClass *)obj)->ArmorBias = val;
 						if (obj->Owner_HouseClass()->Is_Player_Control()) tospeak = true;
 					}
@@ -3985,14 +3929,9 @@ crate_money:
 				for (index = 0; index < DisplayClass::Layer[LAYER_GROUND].Count(); index++) {
 					ObjectClass * obj = DisplayClass::Layer[LAYER_GROUND][index];
 
-					if (obj && obj->Is_Techno() && Distance(Cell_Coord(), obj->Center_Coord()) < Rule->CrateRadius && (Rule->IsFirepowerCrateStacking || ((TechnoClass *)obj)->FirepowerBias == 1)) {
+					if (obj && obj->Is_Techno() && Distance(Cell_Coord(), obj->Center_Coord()) < Rule->CrateRadius && ((TechnoClass *)obj)->FirepowerBias == 1) {
 
-						double val = Rule->IsFirepowerCrateStackingAdditive
-							? ((TechnoClass *)obj)->FirepowerBias + data
-							: ((TechnoClass *)obj)->FirepowerBias * data;
-						if (Rule->IsFirepowerCrateStackingAdditive && (!std::isfinite(val) || val <= 0)) {
-							continue;
-						}
+						double val = ((TechnoClass *)obj)->FirepowerBias * data;
 						((TechnoClass *)obj)->FirepowerBias = val;
 						if (obj->Owner_HouseClass()->Is_Player_Control()) tospeak = true;
 					}
@@ -4464,8 +4403,8 @@ void CellClass::Serialize(SaveStreamClass & stream)
 	stream.Serialize(LastUnknownDrawFrame);
 	stream.Serialize(LastBridgeDrawFrame);
 	stream.Serialize(LastBridgeDrawRect);
-	stream.Serialize(CloakCount);
-	stream.Serialize(SensorCount);
+	stream.Serialize(CloakedBy);
+	stream.Serialize(SensedBy);
 	stream.Serialize(OccupiedBy);
 	stream.Serialize(OccupierPtr);
 	stream.Serialize(BridgeOccupierPtr);
@@ -4500,13 +4439,15 @@ void CellClass::Serialize(SaveStreamClass & stream)
 
 	SERIALIZE_BIT(stream, IsPlot);
 	SERIALIZE_BIT(stream, IsCursorHere);
-	stream.Serialize(IsMapped);
-	stream.Serialize(IsVisible);
-	stream.Serialize(IsFogVisible);
-	stream.Serialize(IsFogMapped);
+	SERIALIZE_BIT(stream, IsMapped);
+	SERIALIZE_BIT(stream, IsVisible);
+	SERIALIZE_BIT(stream, IsFogVisible);
+	SERIALIZE_BIT(stream, IsFogMapped);
 	SERIALIZE_BIT(stream, IsWaypoint);
 	SERIALIZE_BIT(stream, IsRadarCursor);
 	SERIALIZE_BIT(stream, IsFlagged);
+	SERIALIZE_BIT(stream, IsToShroud);
+	SERIALIZE_BIT(stream, IsToFog);
 	SERIALIZE_BIT(stream, IsBridgeDeck);
 	SERIALIZE_BIT(stream, IsUnderBridge);
 	SERIALIZE_BIT(stream, IsBridgeTraversable);
@@ -5812,14 +5753,14 @@ bool CellClass::Is_Tile_Clear_To_Green_LAT(void) const
 /// </summary>
 /// <param name="house">The house whose cloaking is to be considered.</param>
 /// <returns>bool; Should the cell be drawn cloaked?</returns>
-bool CellClass::Should_Draw_As_Cloaked(HouseClass const * house) const
+bool CellClass::Should_Draw_As_Cloaked(HousesType house) const
 {
 	if (PlayerPtr != NULL) {
 		if (Is_Cloaked(house)) {
-			if (house == PlayerPtr){
+			if (house == PlayerPtr->HeapID){
 				return(true);
 			}
-			if (!Is_Sensed(PlayerPtr)) {
+			if (!Is_Sensed(PlayerPtr->HeapID)) {
 				return(true);
 			}
 		}
@@ -6015,16 +5956,16 @@ void CellClass::Remove_Fogged_Objects(void)
 /// </summary>
 /// <returns>Returns with a facing bit mask of the adjacent cells that house occupies. If
 /// the house does not occupy this cell at all, -1 is returned.</returns>
-int CellClass::Occupation_Mask(HouseClass const * house) const
+int CellClass::Occupation_Mask(HousesType house) const
 {
-	if (!OccupiedBy[house]) {
+	if (!(OccupiedBy & (1 << house))) {
 		return(-1);
 	}
 
 	int mask = 0;
 	for (int dir = 0; dir < FACING_COUNT; dir++) {
 		CellClass const & adjacent = Adjacent_Cell(FacingType(dir));
-		if (adjacent.OccupiedBy[house]) {
+		if (adjacent.OccupiedBy & (1 << house)) {
 			mask |= (1 << dir);
 		}
 	}
@@ -6093,9 +6034,9 @@ bool CellClass::Can_Burrow_Here(void) const
 /// Determines if the house specified has cloaked this cell.
 /// </summary>
 /// <returns>bool; Is the cell cloaked by that house?</returns>
-bool CellClass::Is_Cloaked(HouseClass const * house) const
+bool CellClass::Is_Cloaked(HousesType house) const
 {
-	return(CloakCount[house] != 0);
+	return((CloakedBy & (1 << house)) != 0);
 }
 
 
@@ -6103,58 +6044,50 @@ bool CellClass::Is_Cloaked(HouseClass const * house) const
 /// Determines if the house specified has a sensor covering this cell.
 /// </summary>
 /// <returns>bool; Is the cell sensed by that house?</returns>
-bool CellClass::Is_Sensed(HouseClass const * house) const
+bool CellClass::Is_Sensed(HousesType house) const
 {
-	return(SensorCount[house] != 0);
+	return((SensedBy & (1 << house)) != 0);
 }
 
 
 /// <summary>
-/// Counts one more cloak generator of the house specified over this cell.
+/// Marks this cell as cloaked by the house specified.
+/// This routine is called as a cloaking field is laid down over the cell.
 /// </summary>
-/// <returns>bool; Was the cell not cloaked by that house before?</returns>
-bool CellClass::Add_Cloak(HouseClass const * house)
+void CellClass::Cloaked_By(HousesType house)
 {
-	return(++CloakCount[house] == 1);
+	CloakedBy |= (1 << house);
 }
 
 
 /// <summary>
-/// Counts one cloak generator of the house specified off this cell.
+/// Clears the cloak flag for the house specified.
+/// This routine is called as a cloaking field is lifted from this cell.
 /// </summary>
-/// <returns>bool; Is the cell no longer cloaked by that house?</returns>
-bool CellClass::Remove_Cloak(HouseClass const * house)
+void CellClass::Uncloaked_By(HousesType house)
 {
-	assert(CloakCount[house] > 0);
-	if (CloakCount[house] == 0) {
-		return(false);
-	}
-	return(--CloakCount[house] == 0);
+	CloakedBy &= ~(1 << house);
 }
 
 
 /// <summary>
-/// Counts one more sensor array of the house specified over this cell. A sensed cell gives
-/// away any cloaked object standing on it to that house.
+/// Marks this cell as covered by a sensor of the house specified.
+/// A sensed cell gives away any cloaked object standing on it to that house.
 /// </summary>
-/// <returns>bool; Was the cell not sensed by that house before?</returns>
-bool CellClass::Add_Sensor(HouseClass const * house)
+void CellClass::Sensed_By(HousesType house)
 {
-	return(++SensorCount[house] == 1);
+	SensedBy |= (1 << house);
 }
 
 
 /// <summary>
-/// Counts one sensor array of the house specified off this cell.
+/// Clears the sensor flag for the house specified.
+/// This routine is called as a sensor field is lifted from this cell, letting cloaked
+/// objects standing here hide from that house once more.
 /// </summary>
-/// <returns>bool; Is the cell no longer sensed by that house?</returns>
-bool CellClass::Remove_Sensor(HouseClass const * house)
+void CellClass::Unsensed_By(HousesType house)
 {
-	assert(SensorCount[house] > 0);
-	if (SensorCount[house] == 0) {
-		return(false);
-	}
-	return(--SensorCount[house] == 0);
+	SensedBy &= ~(1 << house);
 }
 
 
@@ -6175,7 +6108,7 @@ bool CellClass::Place_Tiberium(TiberiumType tib, int data)
 			if (Ramp != RAMP_NONE) {
 				new OverlayClass(OverlayTypes[tiberium->Overlay->HeapID + tiberium->Variety + 2 * Ramp + (Random_Pick(0, 1) - 2)], Fetch_CellID());
 			} else {
-				new OverlayClass(OverlayTypes[tiberium->Overlay->HeapID + Random_Pick(0, tiberium->Variety - 1)], Fetch_CellID());
+				new OverlayClass(OverlayTypes[tiberium->Overlay->HeapID + Random_Pick(0, 11)], Fetch_CellID());
 			}
 			tiberium->Queue_Growth(CellID);
 			OverlayData = data;

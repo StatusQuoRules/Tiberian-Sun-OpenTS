@@ -48,6 +48,7 @@
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
 #include "always.h"
+#include "dbgprint.h"
 
 #include "bullet.h"
 
@@ -1415,6 +1416,10 @@ void BulletClass::Detonate(Coord const & coord)
 
 			if (target != NULL) {
 				WeaponTypeClass * weapon = Class->AirburstWeapon;
+				if (weapon == NULL || weapon->Bullet == NULL || weapon->WarheadPtr == NULL) {
+					DebugString("Skipping incomplete airburst weapon\n");
+					continue;
+				}
 				const BulletTypeClass * btype = weapon->Bullet;
 				BulletClass * bullet = Create_Bullet(btype, target, Payback, weapon->Attack * 10, weapon->WarheadPtr, Class->IsSplits ? 50 : Velocity.Speed(), weapon->Range, false);
 				if (bullet != NULL) {
@@ -1423,7 +1428,9 @@ void BulletClass::Detonate(Coord const & coord)
 					 * random scatter in the heading.
 					 */
 					TVelocity3D<double> velocity(DirType((Dir256)Random_Pick(DIR_MIN, DIR_NE)), DirType(DIR_S), weapon->MaxSpeed);
-					bullet->Unlimbo(PositionCoord, velocity);
+					if (!bullet->Unlimbo(PositionCoord, velocity)) {
+						delete bullet;
+					}
 				}
 			}
 		}
@@ -1485,6 +1492,10 @@ bool BulletClass::Is_Homing(void) const
 /// made.</returns>
 BulletClass * Create_Bullet(BulletTypeClass const *type, AbstractClass *target, TechnoClass *payback, int strength, WarheadTypeClass const *warhead, int max_speed, int range, bool bright)
 {
+	if (type == NULL || warhead == NULL) {
+		DebugString("Cannot create projectile without a type and warhead\n");
+		return(NULL);
+	}
 	BulletClass * bullet = new BulletClass;
 	bullet->Set_Bullet_Data(type, target, payback, strength, warhead, max_speed, range, bright);
 	return(bullet);

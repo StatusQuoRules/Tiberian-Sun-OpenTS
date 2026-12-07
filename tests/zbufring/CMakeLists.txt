@@ -14,5 +14,4 @@ opents_add_test(ZBufRing
         _zbuffer.cpp
     INCLUDES ${CMAKE_CURRENT_SOURCE_DIR}
     DEFINITIONS WIN32 _WINDOWS _MBCS NOMINMAX
-    DOCTEST
 )

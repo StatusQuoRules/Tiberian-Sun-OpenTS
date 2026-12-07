@@ -1,15 +1,14 @@
 ---
 key: PrintCRC
-summary: Meant to name the playback frame at which the game writes an out-of-sync report and quits, though no launch honors a chosen frame.
+summary: The playback frame at which the game writes a synchronization dump and quits.
 see_also: ["Frame", "Type", "CheckHeap"]
 when_omitted:
   kind: value
   value: "2147483647"
 ---
 
-`PrintCRC` is meant to stop recording playback at a chosen frame, but no launch lets it do that. When the value does take effect, the game writes an [out-of-sync report](/using/out-of-sync-reports/) into the `Debug` folder beside the executable and exits.
+Recording playback compares the frame counter against this number just after computing each frame's checksum. On reaching it the game writes the [out-of-sync report](/using/out-of-sync-reports/) into the `Debug` folder beside the executable and then exits. It is the same report a live network game writes when it detects a divergence: the build details, the session identity and seed, the recent frame-checksum ring, the network settings in force, and per-object and per-heap checksums keyed to each object's stable identifier, which is what makes two machines' reports comparable.
 
-Only a Debug build started with [`-XY`](/using/command-line/#playback) plays a recording back, so a Release build never reads the value. In a Debug build started with `-XY`, the result depends on whether `RECORD.BIN` can be read:
-
-1. With a readable `RECORD.BIN`, playback starts without the main menu, and the value is never read. The game writes the report and exits on frame 0, before the recording has played anything.
-2. Without one, the main menu shows, and picking multiplayer play reads the value. The game that follows has no recording to play back, so it ends at the first frame that tries to read one, frame 1 in a skirmish game. Only a value no higher than that frame produces the report.
+:::caution[Arming playback normally skips the read that raises this number]
+The sync-bug settings are read as the multiplayer menu is entered, and only while playback is armed. Arming playback with a readable recording present makes the game bypass that menu and start the playback directly, leaving the number at the `0` it was constructed with. The comparison then succeeds on the very first frame, so the dump is written and the game exits before the recording has played anything.
+:::

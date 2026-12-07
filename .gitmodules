@@ -4,6 +4,9 @@
 [submodule "thirdparty/miniaudio"]
 	path = thirdparty/miniaudio
 	url = https://github.com/mackron/miniaudio.git
+[submodule "thirdparty/SDL"]
+	path = thirdparty/SDL
+	url = https://github.com/libsdl-org/SDL.git
 [submodule "thirdparty/RmlUi"]
 	path = thirdparty/RmlUi
 	url = https://github.com/mikke89/RmlUi.git
@@ -13,9 +16,3 @@
 [submodule "thirdparty/imgui"]
 	path = thirdparty/imgui
 	url = https://github.com/ocornut/imgui.git
-[submodule "thirdparty/SDL"]
-	path = thirdparty/SDL
-	url = https://github.com/libsdl-org/SDL.git
-[submodule "thirdparty/doctest"]
-	path = thirdparty/doctest
-	url = https://github.com/doctest/doctest.git

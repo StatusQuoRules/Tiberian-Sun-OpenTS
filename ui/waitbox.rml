@@ -1,0 +1,14 @@
+<rml>
+<head>
+	<title>Please wait</title>
+	<link type="text/rcss" href="optionsbase.rcss"/>
+	<link type="text/rcss" href="waitbox.rcss"/>
+	<link type="text/rcss" href="nod-theme.rcss"/>
+</head>
+<body class="nod-menu" data-model="waitbox">
+	<div id="dialog" class="panel">
+		<div id="text">{{ message }}</div>
+		<div id="cancel" class="button" data-if="cancancel" data-event-click="cancel()">{{ cancelcaption }}</div>
+	</div>
+</body>
+</rml>

@@ -37,6 +37,7 @@
 #include "team.h"
 #include "techno.h"
 
+#include <memory>
 #include <cstdint>
 #include <memory>
 

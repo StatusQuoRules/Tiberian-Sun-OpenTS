@@ -2,12 +2,10 @@
  *                                O P E N  T S
  *******************************************************************************
  * SPDX-License-Identifier: GPL-3.0-or-later
- * Copyright 2020, 2025 Electronic Arts Inc.
- * Copyright 2020-2022 Vanilla Conquer contributors
+ * Copyright 2025 Electronic Arts Inc.
  * Copyright 2026 OpenTS contributors
  *
- * Contains material derived from Electronic Arts source code and from Vanilla
- * Conquer (https://github.com/TheAssemblyArmada/Vanilla-Conquer).
+ * Contains material derived from Electronic Arts source code.
  * Modified by OpenTS contributors, 2026.
  * EA's GPLv3 Section 7 additional terms and supplemental warranty
  * disclaimers apply; see LICENSE.md.
@@ -52,7 +50,6 @@
 #include "always.h"
 
 #include "rawfile.h"
-
 #include "file.h"
 
 #include <cstddef>
@@ -61,14 +58,15 @@
 #include <cstring>
 
 #ifndef _WIN32
-#include <ctime>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utime.h>
+#include <ctime>
 #define _unlink         unlink
+#define fopen(x, y) fopen(x, y)
 #else
-#include <io.h>
 #include <windows.h>
+#include <io.h>
 #endif
 
 
@@ -177,6 +175,21 @@ RawFileClass::RawFileClass(char const * filename) :
  * HISTORY:                                                                                    *
  *   10/17/1994 JLB : Created.                                                                 *
  *=============================================================================================*/
+// Where the name begins in a path, which is the whole of it when no directory is attached.
+static char * File_Name_Part(char * path)
+{
+	char * name = path;
+
+	for (char * cursor = path; *cursor != '\0'; cursor++) {
+		if (*cursor == '/' || *cursor == '\\' || *cursor == ':') {
+			name = cursor + 1;
+		}
+	}
+
+	return(name);
+}
+
+
 char const * RawFileClass::Set_Name(char const * filename)
 {
 	if (Filename != NULL) {
@@ -194,19 +207,20 @@ char const * RawFileClass::Set_Name(char const * filename)
 		return(NULL);
 	}
 
-#ifndef _WIN32
 	/*
 	** If we ever save this file, make sure we save it in lowercase but
 	** if Resolve_File finds an actual file on-disk we use the real name
-	** instead.
+	** instead. Only the name is lowered: a directory in front of it was
+	** chosen by whoever named the file and may sit on a file system that
+	** tells the cases apart, where Resolve_File cannot always read the
+	** directory back to restore it.
 	*/
-	_strlwr(Filename);
+	_strlwr(File_Name_Part(Filename));
 
 	/*
 	** Try to locate an existing file ignoring case, updates Filename
 	*/
 	Resolve_File(Filename);
-#endif
 
 	return(Filename);
 }
@@ -505,12 +519,10 @@ int RawFileClass::Read(void * buffer, int size)
 	while (size > 0) {
 		clearerr(Handle);
 		bytesread = fread(buffer, 1, size, Handle);
-		buffer = (char *)buffer + bytesread;
 		if (ferror(Handle)) {
 			size -= bytesread;
 			total += bytesread;
 			Error(errno, true, Filename);
-			if (bytesread == 0) break;
 			continue;
 		}
 		size -= bytesread;
@@ -885,13 +897,6 @@ unsigned int RawFileClass::Get_Date_Time(void)
 		}
 	}
 #else
-	/*
-	**	DOS date/time format:
-	**	https://learn.microsoft.com/en-us/windows/win32/api/oleauto/nf-oleauto-dosdatetimetovarianttime
-	**
-	**	POSIX date/time format:
-	**	https://pubs.opengroup.org/onlinepubs/009696799/basedefs/time.h.html
-	*/
 	struct stat statbuf;
 
 	if (stat(Filename, &statbuf) == 0) {
@@ -945,13 +950,6 @@ bool RawFileClass::Set_Date_Time(unsigned int datetime)
 		}
 	}
 #else
-	/*
-	**	DOS date/time format:
-	**	https://learn.microsoft.com/en-us/windows/win32/api/oleauto/nf-oleauto-dosdatetimetovarianttime
-	**
-	**	POSIX date/time format:
-	**	https://pubs.opengroup.org/onlinepubs/009696799/basedefs/time.h.html
-	*/
 	struct tm input_time = { 0 };
 	time_t unix_time;
 

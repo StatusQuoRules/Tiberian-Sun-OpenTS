@@ -26,8 +26,8 @@ class SpawnerConfigClass
 {
 	public:
 
-		// Bump when the game's reading of a launch file changes; it feeds the session identity.
-		static constexpr int SCHEMA_VERSION = 2;
+		// Counts changes to what the game makes of a launch file, never the file's own vocabulary.
+		static constexpr int SCHEMA_VERSION = 1;
 
 		// One seat per house a match may hold, and the fifty scenario flags the engine keeps.
 		static constexpr int SLOT_COUNT = 8;
@@ -41,7 +41,7 @@ class SpawnerConfigClass
 			Resume,
 		};
 
-		// A seat is human when the file writes a section for it; otherwise AIPlayers decides.
+		// A file marks a seat human by writing a section for it; an unwritten one is a computer.
 		enum class OccupancyType {
 			Empty,
 			Human,
@@ -54,7 +54,6 @@ class SpawnerConfigClass
 		 */
 		struct SlotType {
 			OccupancyType Occupancy = OccupancyType::Empty;
-			int FilePosition = -1;
 			std::string Name;
 			int Color = -1;
 			int Country = -1;
@@ -79,6 +78,8 @@ class SpawnerConfigClass
 		bool IsCampaign = false;
 		bool IsHost = false;
 		int CampaignID = -1;
+		int Tournament = 0;
+		int GameID = 0;
 
 		// The scenario and the saved game.
 		std::string ScenarioName = "spawnmap.ini";
@@ -111,12 +112,6 @@ class SpawnerConfigClass
 		bool Firestorm = true;
 		int CampaignDifficulty = 1;
 		int CampaignCDifficulty = 1;
-		bool CoachMode = false;
-		bool AutoSurrender = true;
-		bool AttackNeutralUnits = false;
-		bool ScrapMetal = false;
-		bool SharedControl = false;
-		bool PlayMoviesInMultiplayer = false;
 		std::array<bool, GLOBAL_FLAG_COUNT> GlobalFlags = {};
 
 		// Where the machines reach one another, settled by whatever service arranged the match.
@@ -125,7 +120,8 @@ class SpawnerConfigClass
 		std::string TunnelAddress = "0.0.0.0";
 		int TunnelPort = 0;
 
-		// How long this machine waits on another, in 16 ms ticks, clamped to these bounds.
+		// How long this machine waits on another, in game ticks. A value outside the bounds is
+		// brought within them.
 		static constexpr int TIMEOUT_MIN = 60;
 		static constexpr int TIMEOUT_MAX = 36000;
 		int ConnTimeout = 3600;
@@ -134,16 +130,17 @@ class SpawnerConfigClass
 		// What a player is shown.
 		bool QuickMatch = false;
 		bool SkipScoreScreen = false;
+		bool WriteStatistics = false;
 		bool AINamesByDifficulty = false;
+		bool CoachMode = false;
+		bool AutoSurrender = true;
+		bool AttackNeutralUnits = false;
+		bool ScrapMetal = false;
+		bool PlayMoviesInMultiplayer = false;
 		std::string CustomLoadScreen;
 		int CustomLoadScreenX = 0;
 		int CustomLoadScreenY = 0;
 		std::string DifficultyName;
-
-		// The results file a ladder client collects once the game exits.
-		bool WriteStatistics = false;
-		int GameID = 0;
-		std::string MapHash;
 
 		// The match's seats, and where in them the machine reading the file sits.
 		std::array<SlotType, SLOT_COUNT> Slots;

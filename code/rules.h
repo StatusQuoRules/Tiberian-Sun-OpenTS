@@ -128,7 +128,6 @@ class RulesClass
 		bool Do_WarheadTypes(CCINIClass const & ini);
 		bool Do_ParticleTypes(CCINIClass const & ini);
 		bool Do_ParticleSystemTypes(CCINIClass const & ini);
-		bool Do_Tiberiums(CCINIClass const & ini);
 
 		bool AI(CCINIClass const & ini);
 		bool Powerups(CCINIClass const & ini);
@@ -518,15 +517,10 @@ class RulesClass
 		double MinLowPowerProductionSpeed;
 
 		/*
-		 * Each factory of the appropriate kind past the first multiplies the build time by
-		 * this. Zero or below grants no discount.
+		 * This weights the build time discount a house earns for owning more than one
+		 * factory of the appropriate kind. If zero, then extra factories grant none.
 		 */
 		double MultipleFactory;
-
-		/*
-		 * This caps how many factories count toward that discount. Zero leaves it uncapped.
-		 */
-		int MultipleFactoryCap;
 
 		/*
 		 * This controls how widely a meteor impact deforms the terrain (0 - 4). Zero
@@ -1095,10 +1089,6 @@ class RulesClass
 		 */
 		bool AIDetectDisguise;
 
-		// A Short Game fire sale keeps one structure while the house's forces count at least the threshold.
-		int FireSaleKeepThreshold;
-		int FireSaleStructureWeight;
-
 		/*
 		 * This caps the anti-air, anti-armor and anti-infantry ratings worked out for a
 		 * base defense, so one exceptional weapon cannot dominate the computer's choice.
@@ -1470,22 +1460,6 @@ class RulesClass
 		**	Solo play has money crate amount fixed according to this rule value.
 		*/
 		int SoloCrateMoney;
-
-		/*
-		 * A money crate that pays its [Powerups] value adds up to this many credits to it at random.
-		 */
-		int CrateMoneyBonus;
-
-		/*
-		 * These let an armor or firepower crate upgrade an object that a crate of the same
-		 * kind already upgraded.
-		 */
-		bool IsArmorCrateStacking;
-		bool IsFirepowerCrateStacking;
-
-		// These modes leave repeat eligibility unchanged.
-		bool IsArmorCrateStackingAdditive;
-		bool IsFirepowerCrateStackingAdditive;
 
 		/*
 		 * This is the strength given to a terrain object that declares none of its own
@@ -2109,12 +2083,6 @@ class RulesClass
 		bool IsMultiMCV;
 
 		/*
-		 * If true, the sidebar also rechecks prerequisites and tech level, cancelling production
-		 * of anything that fails.
-		 */
-		bool IsRecheckPrerequisites;
-
-		/*
 		 * If the fog is to be blended evenly into the terrain beneath it, then this flag
 		 * will be true. Otherwise the fog is dithered on, covering every other pixel in a
 		 * checkerboard so that half the terrain still shows through.
@@ -2274,26 +2242,4 @@ class RulesClass
 
 		/// Unused
 		float EngineerDamage;
-
-		/*
-		 * Sounds played when a unit is promoted.
-		 */
-		VocType UpgradeVeteranSound;
-		VocType UpgradeEliteSound;
-
-		/*
-		 * EVA announcement when a unit is promoted.
-		 */
-		VoxType VoxUnitPromoted;
-
-		/*
-		 * The number of frames that a newly promoted unit will flash for.
-		 */
-		int VeteranFlashTimer;
-		int EliteFlashTimer;
-
-		/*
-		 * Distance in leptons to consider "close enough" for TEVENT_NEAR_WAYPOINT.
-		 */
-		int ComesNearWaypointDistance;
 };

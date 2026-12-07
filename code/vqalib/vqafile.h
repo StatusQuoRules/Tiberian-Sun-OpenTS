@@ -38,6 +38,11 @@
 
 #include "iff.h"
 
+#include <cstddef>
+#include <cstdint>
+
+// The structures below name bytes as a .vqa file stores them, so they are packed on every
+// compiler rather than only on the two that the original build used.
 #pragma pack(push,1)
 
 /*---------------------------------------------------------------------------
@@ -97,7 +102,7 @@ typedef struct _VQAHeader {
 	 * expanded size when it is zero, so an old movie that leaves it blank
 	 * still allocates correctly.
 	 */
-	unsigned int MaxCBSize;
+	std::uint32_t MaxCBSize;
 
 	/*
 	 * Bytes of audio that must be loaded ahead of a seek target to prime the
@@ -105,9 +110,14 @@ typedef struct _VQAHeader {
 	 * how many frames early to start reading. When the movie carries no
 	 * VQAHDF_SNDJUMP flag and this is zero, half a second is assumed.
 	 */
-	unsigned int AudioPreload;
+	std::uint32_t AudioPreload;
 } VQAHeader;
 static_assert(sizeof(VQAHeader) == 42, "the VQHD chunk is 42 bytes on disk");
+
+// The VQHD chunk is 42 bytes on disk. MaxCBSize and AudioPreload were written as a 32-bit
+// long by the original 32-bit build, so they stay 32 bits wide here.
+static_assert(offsetof(VQAHeader, MaxCBSize) == 34, "VQHD chunk layout changed");
+static_assert(offsetof(VQAHeader, AudioPreload) == 38, "VQHD chunk layout changed");
 
 /* Version type. */
 #define VQAHD_VER1 1

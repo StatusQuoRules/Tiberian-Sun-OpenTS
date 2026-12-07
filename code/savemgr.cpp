@@ -7,13 +7,19 @@
  * See LICENSE.md for applicable additional terms and warranty disclaimers.
  ******************************************************************************/
 
+#include "hostclock.h"
 #include "always.h"
+#include "conquer.h"
+#include "_keyboar.h"
+#include "keyboard.h"
+#include "msgloop.h"
+#include "ui/uiinternal.h"
+#include "ui/uimessagebox.h"
 
 #include "savemgr.h"
 
 #include "_map.h"
 #include "_rules.h"
-#include "_ui.h"
 #include "_wsproto.h"
 #include "ccfile.h"
 #include "data.h"
@@ -34,18 +40,13 @@
 #include "session.h"
 #include "spawner.h"
 #include "stimer.h"
-#include "ui/screens/waitbox/uiwaitbox.h"
-#include "ui/uienginehost.h"
-#include "ui/uishell.h"
 #include "wsproto.h"
 
 #include "dialog.hh"
 
 #include <algorithm>
-#include <chrono>
 #include <cstdio>
 #include <string>
-#include <thread>
 #include <vector>
 
 
@@ -155,12 +156,16 @@ void SaveManagerClass::Process_Pending_Save_Game(void)
 	PendingSaveNotice = NoticeType::None;
 
 	if (MultiplayerSavingAllowed) {
-		UIWaitBoxClass box;
+		bool box = false;
 		if (!quiet) {
-			box.Show(Fetch_String(TXT_SAVING_GAME));
+			box = UI_Wait_Box_Open(Fetch_String(TXT_SAVING_GAME), NULL, NULL);
+			Keyboard->Clear();
 		}
 		bool saved = Save_Game(file_name.c_str(), description.c_str());
-		box.Hide();
+		if (box) {
+			Keyboard->Clear();
+			UI_Wait_Box_Close();
+		}
 		Record_Save_Outcome(notice, saved);
 		if (saved && SpawnCopyPending) {
 			Write_Spawn_Copy();
@@ -314,11 +319,14 @@ void SaveManagerClass::Quick_Save_Service(void)
 	char description[512];
 	std::snprintf(description, sizeof(description), Fetch_String(TXT_QUICKSAVE_DESCRIPTION), Scen->Description);
 
-	UIWaitBoxClass box;
-	box.Show(Fetch_String(TXT_SAVING_GAME));
+	bool const box = UI_Wait_Box_Open(Fetch_String(TXT_SAVING_GAME), NULL, NULL);
+	Keyboard->Clear();
 	Request_Save_Game(Quick_Save_File_Name(Single_Player_Kind()).c_str(), description, false,
 		NoticeType::Requested);
-	box.Hide();
+	if (box) {
+		Keyboard->Clear();
+		UI_Wait_Box_Close();
+	}
 }
 
 
@@ -414,7 +422,7 @@ void SaveManagerClass::Write_Spawn_Copy(void)
 /// </summary>
 bool SaveManagerClass::Multiplayer_Load_Is_Allowed(void) const
 {
-	return(Session.Is_Network_Game() && !Session.Play
+	return((Session.Type == GAME_IPX || Session.Type == GAME_INTERNET) && !Session.Play
 		&& Session.Am_I_Master() && !MultiplayerLoad.Is_Pending());
 }
 
@@ -478,7 +486,7 @@ bool SaveManagerClass::Multiplayer_Load_Request(int slot)
 /// </summary>
 void SaveManagerClass::Multiplayer_Load_Receive(int slot)
 {
-	if (!Session.Is_Network_Game()) {
+	if (Session.Type != GAME_IPX && Session.Type != GAME_INTERNET) {
 		DebugString("Ignoring a load request outside a network game\n");
 		return;
 	}
@@ -589,25 +597,32 @@ void SaveManagerClass::Process_Pending_Load_Game(void)
 	Session.Suspended++;
 	TacticalActive = false;
 
-	UIWaitBoxClass box;
-	box.Show(Fetch_String(TXT_LOADING_SAVED_GAME));
+	bool const box = UI_Wait_Box_Open(Fetch_String(TXT_LOADING_SAVED_GAME), NULL, NULL);
+	Keyboard->Clear();
 
 	int shown = -1;
 	while (!MultiplayerLoad.Is_Due(Monotonic_Milliseconds())) {
 		int seconds = MultiplayerLoad.Seconds_Left(Monotonic_Milliseconds());
-		if (box.Is_Shown() && seconds != shown) {
+		if (box && seconds != shown) {
 			shown = seconds;
 			char buffer[128];
 			std::snprintf(buffer, sizeof(buffer),
 				Fetch_String(seconds == 1 ? TXT_LOADING_IN_SECOND : TXT_LOADING_IN_SECONDS), seconds);
-			box.Set_Text(buffer);
+			UI_Wait_Box_Set_Text(buffer);
 		}
-		UI_Service_Game();
-		UIShell.Tick();
-		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+
+		// The countdown runs with the session suspended, which is the branch the dialog
+		// driver's own pump took here.
+		Windows_Message_Handler();
+		Call_Back();
+		UI_Paint_Now(false);
+		Host_Sleep(10);
 	}
 
-	box.Hide();
+	if (box) {
+		Keyboard->Clear();
+		UI_Wait_Box_Close();
+	}
 	Session.Suspended--;
 	TacticalActive = true;
 

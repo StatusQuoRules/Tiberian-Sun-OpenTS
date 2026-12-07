@@ -20,6 +20,8 @@
 #include "listnode.h"
 
 #include <cstdlib>
+#include <cstddef>
+#include <cstdint>
 
 class PKey;
 
@@ -38,8 +40,6 @@ class MixFileClass : public Node<MixFileClass *>
 		static bool Cache(char const *filename, Buffer const * buffer=NULL);
 		static bool Offset(char const *filename, void ** realptr = 0, MixFileClass ** mixfile = 0, int * offset = 0, int * size = 0);
 		static void const * Retrieve(char const *filename);
-		void Search_After(MixFileClass * anchor);
-		void Search_Last(void);
 
 		struct SubBlock {
 			int CRC;				// CRC code for embedded file.
@@ -82,11 +82,13 @@ class MixFileClass : public Node<MixFileClass *>
 		*/
 		#pragma pack(1)
 		struct FileHeader {
-			short	count;
-			int	size;
+			std::int16_t	count;
+			std::int32_t	size;
 		};
 		static_assert(sizeof(FileHeader) == 6, "the MIX header is 6 bytes on disk");
 		#pragma pack()
+
+		static_assert(offsetof(FileHeader, size) == 2, "Mixfile header layout changed");
 
 		/*
 		**	The number of files within the mixfile.
@@ -115,5 +117,5 @@ class MixFileClass : public Node<MixFileClass *>
 		*/
 		void * Data;						// Pointer to raw data.
 
-		static ::List<MixFileClass *> List;
+		static List<MixFileClass *> MixList;
 };

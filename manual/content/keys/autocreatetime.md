@@ -8,4 +8,4 @@ when_omitted:
   value: "5"
 ---
 
-[`TeamDelays`](/keys/teamdelays/) sets how often a house raises teams, as a frame count chosen by difficulty.
+The interval a house actually raises teams on is [`TeamDelays`](/keys/teamdelays/), a frame count chosen by difficulty.

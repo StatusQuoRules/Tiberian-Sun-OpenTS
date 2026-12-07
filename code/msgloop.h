@@ -35,3 +35,10 @@
 
 // Main message handler.
 void Windows_Message_Handler(void);
+
+// Accelerator keys support routines.
+void Add_Accelerator(HWND window, HACCEL accelerator);
+void Remove_Accelerator(HACCEL accelerator);
+
+// General purpose message intercept handler.
+extern bool (*Message_Intercept_Handler)(MSG &msg);

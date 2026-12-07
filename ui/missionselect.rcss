@@ -1,0 +1,114 @@
+#browser
+{
+	left: 5%;
+	top: 5%;
+	width: 90%;
+	height: 90%;
+	box-sizing: border-box;
+}
+
+#title
+{
+	position: absolute;
+	left: 4%;
+	top: 3%;
+	color: #ff806d;
+	font-size: 24dp;
+	font-weight: bold;
+}
+
+#tabs
+{
+	position: absolute;
+	left: 4%;
+	top: 13%;
+	width: 92%;
+}
+
+.tab
+{
+	display: inline-block;
+	box-sizing: border-box;
+	width: 24.5%;
+	text-align: center;
+	padding: 7dp 0;
+	color: #ffc4b7;
+	background-color: #201214;
+	border: 1dp #78413c;
+	border-bottom: 2dp #78413c;
+}
+
+.tab:hover,
+.tab.picked
+{
+	color: #fff5ec;
+	border-color: #ff5843;
+	background-color: #842017;
+}
+
+#missions,
+#briefing
+{
+	position: absolute;
+	top: 25%;
+	height: 52%;
+	overflow-y: auto;
+}
+
+#missions { left: 4%; width: 45%; }
+#missions .row { padding: 7dp 5dp; white-space: normal; }
+
+#briefing
+{
+	left: 52%;
+	width: 44%;
+	box-sizing: border-box;
+	padding: 10dp;
+	border: 1dp #794039;
+	white-space: pre-wrap;
+	line-height: 17dp;
+	color: #f8e6de;
+	background-color: #100b0c99;
+}
+
+#mission-mark
+{
+	right: 4%;
+	top: 26%;
+	width: 40%;
+	height: 50%;
+	opacity: 0.23;
+}
+
+#difficultylabel { position: absolute; left: 4%; top: 80%; }
+#difficulty { position: absolute; left: 4%; top: 86%; width: 40%; height: 16dp; }
+
+.button
+{
+	bottom: 4%;
+	width: 20%;
+	height: 28dp;
+	line-height: 26dp;
+}
+
+#back { left: 52%; }
+#play { right: 4%; }
+
+.completion
+{
+	margin-left: 6dp;
+	padding: 1dp 4dp;
+	color: #fff0e3;
+	background-color: #4d2020;
+	border: 1dp #bc5a4d;
+}
+
+#progress { position: absolute; top: 4%; right: 4%; width: 34%; }
+#progress-label { color: #ffd2c2; text-align: right; }
+#progress-track { margin-top: 4dp; height: 4dp; background-color: #33181b; }
+#progress-fill { height: 100%; background-color: #e96653; }
+
+/* V31 KANESANE: the chaos level for story missions, cycled by clicking. */
+#chaos { position: absolute; left: 52%; top: 80%; width: 21.5%; bottom: auto; }
+/* V32: Kane Quotes beside it, independent of the chaos level. */
+#kane { position: absolute; left: 74.5%; top: 80%; width: 21.5%; bottom: auto; }

@@ -59,13 +59,17 @@ class OptionsClass {
 		int Normalize_Volume(int volume) const;
 		int Get_Scroll_Method(void) const;
 
-		void Hotkey_Dialog(void);
+		bool Hotkey_Dialog(void);
 
 		/*
 		**	File I/O routines
 		*/
 		void Load_Settings(void);
 		void Save_Settings(void);
+
+		// Keep this local preference outside the raw options recording layout.
+		static bool AltToRally;
+		static bool SimulateWhileUnfocused;
 
 		void Set(void);
 
@@ -109,6 +113,7 @@ class OptionsClass {
 		 * flag will be true.
 		 */
 		bool SidebarCameoText;
+		bool ShowDamagedHealthBars;		// Draw health bars on any visible damaged object.
 
 		/*
 		 * If the sidebar cameos are to be sorted rather than left in the order they were
@@ -126,17 +131,6 @@ class OptionsClass {
 		 * If tooltips are to pop up over the user interface, then this flag will be true.
 		 */
 		bool ToolTips;
-
-		/*
-		 * If true, the force-move key sets a rally point and the plain click moves the structure.
-		 */
-		bool AltToRally;
-
-		/*
-		 * If true, a solo or skirmish game keeps running, silent and without input, while
-		 * another program has the focus.
-		 */
-		bool SimulateWhileUnfocused;
 
 		/*
 		 * The palette index drawn behind each glyph of the in-game message list, or zero for
@@ -190,6 +184,12 @@ class OptionsClass {
 		bool IntegerScaling;
 
 		/*
+		 * The most frames a second the game will put on screen, or zero to follow the
+		 * display's own refresh rate.
+		 */
+		int MaxFrameRate;
+
+		/*
 		 * If presents are to wait for the display's refresh, then this flag will be true.
 		 * Presents are already limited to the refresh rate without it.
 		 */
@@ -208,11 +208,6 @@ class OptionsClass {
 		 * pointer at the size the artwork was drawn at.
 		 */
 		int CursorScale;
-
-		/*
-		 * Shows the system's arrow in place of cursor.png.
-		 */
-		bool SystemCursor;
 
 		float SoundVolume;				// Volume for sound effects.
 		float VoiceVolume;				/// Volume for voices.
@@ -238,8 +233,6 @@ class OptionsClass {
 		KeyNumType KeySelect2;
 		KeyNumType KeyQueueMove1;
 		KeyNumType KeyQueueMove2;
-
-		bool BitmapSystemFont;
 
 	private:
 

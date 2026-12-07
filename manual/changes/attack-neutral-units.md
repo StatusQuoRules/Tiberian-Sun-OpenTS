@@ -16,8 +16,13 @@ credit:
 - AlexB
 ---
 
-Outside a campaign, units choosing their own targets skip every object of a neutral house. `AttackNeutralUnits=Yes` in the `[Settings]` section of the client launch file, `SPAWN.INI`, now lets them choose those objects too.
+`AttackNeutralUnits=Yes` lets a target scan consider a neutral house; an absent key leaves
+every such object passed over.
 
-In every game, campaigns included, a player's units choosing their own targets now also skip a structure whose weapon has no range, as they already skipped an unarmed one. Together with `AttackNeutralUnits`, this lets a player's units attack a neutral base's armed structures and leave its unarmed ones alone.
+Separately, and in every game including campaigns, the rule keeping a player's units from
+picking on buildings that cannot shoot back covers a building whose weapon has no range as
+well as one carrying no weapon. The two together acquire the armed part of a neutral base and
+leave the scenery.
 
-dkeeton is credited for the ts-patches patch this follows, and AlexB for the rule covering a structure whose weapon has no range.
+dkeeton is credited for the ts-patches patch this follows and AlexB for the rule covering a
+building whose weapon has no range.

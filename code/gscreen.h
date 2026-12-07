@@ -144,3 +144,13 @@ class GScreenClass
 };
 
 void Update_Visible_Surface(Surface *surface = HiddenSurface, Rect *rect = NULL);
+
+bool Battlefield_Zoom_Is_Active(void);
+Rect Battlefield_Zoom_Crop(void);
+Point2D Battlefield_View_To_Map(Point2D const & point);
+void Reset_Battlefield_Zoom(void);
+bool Change_Battlefield_Zoom(Point2D const & cursor, double wheel_steps, bool reset = false);
+
+bool Battlefield_Wide_View_Is_Active(void);
+void Apply_Pending_Battlefield_View(void);
+void Restore_Battlefield_View(void);

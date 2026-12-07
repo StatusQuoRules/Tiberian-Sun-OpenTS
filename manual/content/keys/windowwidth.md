@@ -2,19 +2,14 @@
 key: WindowWidth
 summary: The width of the drawable area of the game window, in pixels.
 when_omitted:
-  kind: value
-  value: "-1"
-  note: The window opens at the width the game renders at, ScreenWidth.
+  kind: computed
+  note: The window opens at the width the game renders at, ScreenWidth, and afterwards follows it through a resolution change.
 ---
 
-The width is that of the window's drawable area. The border and title bar are added outside it. The value applies only while the game is windowed; a full-screen game ignores it.
+This is the size of the window's drawable area rather than its outer size, so the border and title bar are added on top of it. The window opens centered on the screen.
 
-The window opens centered on the main display. A window wider than the display opens against its left edge, and one taller than the display opens against its top edge.
+Setting it takes the window out of the game's hands: a window sized by the player keeps its size when the rendering resolution changes, and the picture is scaled to fit it instead. Leave both this and [`WindowHeight`](/keys/windowheight/) unset — or at zero or below — and the window follows [`ScreenWidth`](/keys/screenwidth/) and [`ScreenHeight`](/keys/screenheight/) instead, resizing about its own middle each time the resolution changes.
 
-While both this and [`WindowHeight`](/keys/windowheight/) are unset or at zero or below, the window follows the rendering resolution. It opens at [`ScreenWidth`](/keys/screenwidth/) by [`ScreenHeight`](/keys/screenheight/). When the resolution changes, the window resizes about its center, and is moved if needed so it stays on its display and clear of the taskbar.
+The value applies only while the game is windowed. A full-screen game covers the desktop and ignores it. Resizing the window by dragging its edge does not write a new value back; the size stored here is the one the window opens at.
 
-When either value is above zero, the window does not follow the rendering resolution. A dimension set here opens at that many pixels. A dimension left at zero or below opens at the matching `ScreenWidth` or `ScreenHeight`. Changing the resolution later leaves the window as it is, and the picture is scaled to fit it.
-
-Resizing the window by dragging its edge does not change this setting, so the next launch opens at the size the settings give.
-
-The picture keeps its shape in any window. A window with different proportions shows bars on two sides instead of stretching the picture, and [`IntegerScaling`](/keys/integerscaling/) can add bars on all four. [`ScaleMode`](/keys/scalemode/) chooses how the picture is filtered when it is scaled.
+The picture keeps its shape whatever the window's proportions are, so a window that does not match adds bars on two sides rather than stretching. [`ScaleMode`](/keys/scalemode/) chooses how the picture is filtered on the way up.

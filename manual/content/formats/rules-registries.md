@@ -1,15 +1,13 @@
 ---
 format_id: rules-registries
 title: Rules registration lists
-summary: Lists in the rules files that register each kind of rules type and assign countries to sides.
+summary: Registers named rules types and Side membership from rules-layer lists.
 kind: registry
 files:
-  - RULES.INI
+  - RULE*.INI
   - LANGRULE.INI
   - FIRESTRM.INI
   - LANGFS.INI
-  - MPLAYER.INI
-  - MPLAYERFS.INI
 registrations:
   - { section: InfantryTypes, id_from: value, entry_section: "<InfantryType ID>" }
   - { section: Houses, id_from: value, entry_section: "<HouseType ID>" }
@@ -35,7 +33,17 @@ source_files:
   - code/init.cpp
 ---
 
-Every registration section except `[Sides]` lists one ID per line, written as the value. The key only labels the line, but a repeated key drops the earlier line, as described below. The ID also names the section that defines the type:
+All but two of these registration sections are read the same way. Each entry is taken by its position in the section and only its value is looked at, so the key text decides nothing and the order the lines are written in is the order the types are registered. The value is both the type ID and the name of the section the definition is written in, and is kept to its first thirty-one characters. An empty value registers nothing, and a value naming an ID the game already carries reuses that type instead of adding a second one.
+
+The two exceptions read their keys. In `[Sides]` the key is the Side ID and the value is a comma-separated HouseType list; a name in that list that is not a HouseType ID is logged and skipped, so a side does not stand for its countries there. In `[Tiberiums]` the key is a slot number: a number below the count already registered selects that existing Tiberium and the value is discarded, and only a number at or above it creates a new one under the name the value gives.
+
+Registering an ID and defining it are separate passes. Registration creates the type carrying the built-in defaults for its kind, and the section named by the ID is read afterwards, so an ID registered with no section of its own is kept with those defaults rather than dropped.
+
+OpenTS processes the selected `RULE*.INI`, then `LANGRULE.INI`, then `FIRESTRM.INI` when Firestorm is enabled, and finally `LANGFS.INI` when present. [Game data](/using/game-data/) covers what makes Firestorm count as installed.
+
+`[Theaters]` is read on different terms from the rest, because a map names its theater before anything else about it is read and the archives that theater mounts are what the rest of the load comes out of. It is read once as the game starts, from the selected `RULE*.INI` and from `FIRESTRM.INI` whenever that file is installed rather than only when its addon is enabled — a theater's position must not move between one game and the next, because that position is the number maps, saves and the multiplayer checksum all carry. A map's own rules cannot add a theater.
+
+Where no rules file declares the section, the two theaters Tiberian Sun shipped are registered in their original order, which is what every unmodified rules file gets. Where the section is present it is the whole roster, so it may drop `SNOW`, reorder the pair, or replace both — and a roster meaning to keep them has to write them out. Naming `TEMPERATE` or `SNOW` in the list does not create a second copy of it; the theater starts from its original settings and its own section overrides what it names.
 
 ```ini title="rules.ini"
 [InfantryTypes]
@@ -46,38 +54,6 @@ Name=Example infantry
 Strength=100
 ```
 
-This registers an infantry type `MYINF` and reads its settings from `[MYINF]`.
+Projectiles have no registration section of their own. A projectile is created the first time a weapon's [`Projectile=`](/keys/projectile/) names it, then filled in from the section carrying its name on the same terms as above.
 
-Types are registered in the order their lines appear, and each rules file adds to the types that earlier files registered. The rules files are read in the order [Multiplayer rules](/formats/multiplayer-rules/#when-they-are-read) lists, and the scenario's own overrides come last.
-
-A line registers nothing in these cases:
-
-- Its value names an ID that is already registered, by an earlier line or an earlier file. The existing type keeps its place.
-- Its value is empty, `none` or `<none>`.
-- Another line later in the same section uses the same key. Only the later line's ID is registered, at the later line's place. This also applies when the section heading appears twice in one file.
-
-Keep each ID to 24 characters or fewer. A longer ID is stored cut to its first 24 characters, and its settings are read from the section named by that shortened ID. A later reference that spells out the full ID does not find the stored type and creates another one.
-
-Registering an ID creates the type with the built-in defaults for its kind, and its section is read afterwards. An ID with no section of its own is still registered and keeps those defaults.
-
-`[Sides]` uses its keys. The key is the Side ID, and the value lists the countries on that side as HouseType IDs separated by commas. Each country must be registered by the same rules file or an earlier one. Write the list without spaces after the commas: a name that matches no registered country, including one with a leading space, is skipped, and that country does not join the side.
-
-A later file that lists an existing side replaces that side's country list, so repeat every country the side should keep. A country left out of the new list keeps the side it had.
-
-`[Tiberiums]` registers at most four types, as [Tiberium types](/systems/tiberium/#tiberium-types) explains.
-
-## Theaters
-
-`[Theaters]` is read once, as the game starts, and only from `RULES.INI` and from `FIRESTRM.INI`. `FIRESTRM.INI` counts whenever it is installed, even when Firestorm is not enabled; [Game data](/using/game-data/) covers what makes it count as installed. A map, the language rules files and the multiplayer rules files cannot add a theater. Saves record each theater by its position in the list, so the list has to stay the same from one game to the next.
-
-When neither file registers a theater, the game uses the two theaters Tiberian Sun shipped, `TEMPERATE` and `SNOW`, in that order. Unmodified rules files get this list. A `[Theaters]` list that registers at least one theater replaces those two completely: it may drop `SNOW`, reorder the pair, or replace both, so a list that means to keep them has to name them.
-
-A listed `TEMPERATE` or `SNOW` starts from that theater's original settings, and its section in the rules overrides them. Naming a theater again, later in the list or in `FIRESTRM.INI`, reuses the one already registered.
-
-## Types named by other keys
-
-Projectiles have no registration section. A projectile is created the first time a key names it, usually a weapon's [`Projectile=`](/keys/projectile/). A projectile a weapon names reads its settings from the section matching its name, as for a registered type.
-
-A weapon that `[Weapons]` does not list is created the same way, the first time one of these keys names it: [`Primary=`](/keys/primary/), [`Secondary=`](/keys/secondary/), [`Elite=`](/keys/elite/), [`WeaponType=`](/keys/weapontype/), [`DropPodWeapon=`](/keys/droppodweapon/) or [`AirburstWeapon=`](/keys/airburstweapon/).
-
-Register in `[Weapons]` any weapon that only a projectile's `AirburstWeapon=` names. Each rules file reads its weapon sections in one pass, and `AirburstWeapon=` is read after that pass. A weapon it creates therefore misses its section in that file, and keeps the built-in defaults unless a later rules file contains its section.
+A weapon `[Weapons]` leaves out is created the same way, the first time a [`Primary=`](/keys/primary/), [`Secondary=`](/keys/secondary/), [`Elite=`](/keys/elite/), [`WeaponType=`](/keys/weapontype/), [`DropPodWeapon=`](/keys/droppodweapon/) or [`AirburstWeapon=`](/keys/airburstweapon/) names it. Weapon sections are read in one pass over the weapons registered by then, and a projectile's `AirburstWeapon=` is read after that pass, so a weapon only that key names is created too late to read its own section and keeps the built-in defaults.

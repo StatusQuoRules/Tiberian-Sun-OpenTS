@@ -40,12 +40,19 @@
  *   VersionClass::Max_Version -- returns highest version # to connect to  *
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
+#include "opents_build.h"
+
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#elif !defined(_WIN32)
+#include <unistd.h>
+#endif
+
 #include "always.h"
 
 #include "version.h"
 
 #include "globals.h"
-#include "opents_build.h"
 #include "rawfile.h"
 #include "utf8.h"
 #include "winstub.h"
@@ -488,12 +495,94 @@ unsigned int VersionClass::Max_Version(void)
 
 /// <summary>
 /// Fetches the product version string of the running program.
-/// The text is the build stamp, so the number shown to the player always matches the build
-/// that shipped. Use this routine for anything the player sees -- the menu version line, the
-/// crash report, and the sync error log all print it.
+/// This routine pulls the ProductVersion field out of the version resource of the executable
+/// itself, so the number shown to the player always matches the build that shipped. Use this
+/// routine for anything the player sees -- the menu version line, the crash report, and the
+/// sync error log all print it. The string is looked up once and remembered thereafter.
 /// </summary>
-/// <returns>Returns with the product version text.</returns>
+/// <returns>Returns with the product version text. A placeholder is returned if the program
+/// carries no readable version resource.</returns>
 char const * Version_Name(void)
 {
-	return(OPENTS_VERSION_DISPLAY);
+	static char buffer[512] = {"zzz"};
+	static bool empty = true;
+
+	int size;
+	void *block;
+	unsigned int translate_len;
+	DWORD handle;
+
+	struct LANGANDCODEPAGE {
+		WORD wLanguage;
+		WORD wCodePage;
+	} *translate;
+
+	char query[128];
+	char filename[MAX_PATH];
+
+	if (empty) {
+
+		empty = false;
+
+#ifndef _WIN32
+		// No version resource outside Windows, so the generated build stamp answers instead.
+		(void)size; (void)block; (void)translate_len; (void)handle; (void)translate;
+		(void)query; (void)filename;
+		snprintf(buffer, sizeof(buffer), "33 SUPER INSANE KANE (%s)", OPENTS_VERSION_DISPLAY);
+		buffer[sizeof(buffer) - 1] = '\0';
+#else
+		if (Program_File_Name(filename, sizeof(filename))) {
+			handle = 1;
+			size = GetFileVersionInfoSize(filename, &handle);
+			if (size > 0) {
+				block = new BYTE[size];
+				if (GetFileVersionInfo(filename, handle, size, block)) {
+					VerQueryValue(block, "\\VarFileInfo\\Translation", (LPVOID *)&translate, &translate_len);
+					if (translate_len > 0) {
+						sprintf(query, "\\StringFileInfo\\%04X%04X\\ProductVersion", translate->wLanguage, translate->wCodePage);
+						VerQueryValue(block, query, (LPVOID *)&translate, &translate_len);
+						if (translate_len > 0) {
+							strcpy(buffer, (const char *)translate);
+						}
+					}
+				}
+
+				delete [] block;
+			}
+		}
+#endif
+	}
+	return(buffer);
+
+}
+
+
+/// <summary>
+/// Names the file the running program was loaded from.
+/// </summary>
+/// <returns>bool; Was a path written into the buffer?</returns>
+bool Program_File_Name(char * buffer, unsigned int length)
+{
+	if (buffer == NULL || length == 0) {
+		return(false);
+	}
+
+#ifdef _WIN32
+	return(GetModuleFileName(ProgramInstance, buffer, length) > 0);
+#elif defined(__APPLE__)
+	uint32_t size = (uint32_t)length;
+	if (_NSGetExecutablePath(buffer, &size) != 0) {
+		buffer[0] = '\0';
+		return(false);
+	}
+	return(true);
+#else
+	ssize_t const written = readlink("/proc/self/exe", buffer, length - 1);
+	if (written <= 0) {
+		buffer[0] = '\0';
+		return(false);
+	}
+	buffer[written] = '\0';
+	return(true);
+#endif
 }

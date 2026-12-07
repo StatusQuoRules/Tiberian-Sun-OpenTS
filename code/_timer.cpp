@@ -36,7 +36,9 @@
 /***************************************************************************
 **	Game frame timer (this is synced between processes).
 */
-CDTimerClass<MillisecondSystemTimerClass> FrameTimer;
+CDTimerClass<SystemTimerClass> FrameTimer;
+
+CDTimerClass<MillisecondSystemTimerClass> NetFrameTimer;
 
 /***************************************************************************
 **	Tick Count global timer object.

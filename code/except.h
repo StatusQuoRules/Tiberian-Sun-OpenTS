@@ -35,7 +35,11 @@
 
 #include "win.h"
 
+#ifdef _WIN32
 #include <sal.h>
+#else
+#define _Printf_format_string_
+#endif
 
 // Posted to the main window so that a requested test fault happens inside window procedure
 // dispatch, which the operating system unwinds differently from an ordinary call.
@@ -53,14 +57,15 @@
 
 #define _Printf_format_string_
 
+// The window procedure switches on this message whether or not the handler that posts it
+// was built, so the two branches have to agree on its value.
+#define WM_EXCEPTION_TEST (WM_APP + 0x54)
+
 #endif
 
 void Install_Exception_Handler(void);
 void Exception_Register_Log_File(char const * path);
 bool Describe_Code_Address(void const * address, char * buffer, unsigned size);
-
-// An unattended run writes the crash report and exits without showing the crash dialog.
-void Exception_Set_Unattended(bool unattended);
 
 void Exception_Set_Test_Mode(char const * mode);
 void Exception_Run_Immediate_Test(void);

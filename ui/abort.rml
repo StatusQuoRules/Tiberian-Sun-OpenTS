@@ -1,24 +1,16 @@
-<!--
-	*************************************************************************
-	                              O P E N  T S
-	*************************************************************************
-	SPDX-License-Identifier: GPL-3.0-or-later
-	Copyright 2026 OpenTS contributors
-
-	See LICENSE.md for applicable additional terms and warranty disclaimers.
--->
 <rml>
 <head>
 	<title>Abort mission</title>
-	<link type="text/template" href="dialog.rml"/>
+	<link type="text/rcss" href="optionsbase.rcss"/>
 	<link type="text/rcss" href="abort.rcss"/>
+	<link type="text/rcss" href="nod-theme.rcss"/>
 </head>
-<body template="dialog" data-model="abort">
-	<p id="question">Do you want to abort the mission?</p>
-	<div id="buttons">
-		<button id="abort" data-event-click="queue('abort')">Abort</button>
-		<button id="restart" data-class-disabled="!restartenabled" data-event-click="queue('restart')">{{restartcaption}}</button>
-		<button id="cancel" data-event-click="queue('cancel')">[[TXT_CANCEL]]</button>
+<body class="nod-menu" data-model="abort" data-event-keydown="key()">
+	<div id="dialog" class="panel">
+		<div class="caption" id="question">Do you want to abort the mission?</div>
+		<div class="button" id="quit" data-event-click="press('quit')">Abort</div>
+		<div class="button" id="restart" data-class-disabled="!canrestart" data-event-click="press('restart')">{{ restartcaption }}</div>
+		<div class="button" id="cancel" data-event-click="press('cancel')">[[TXT_CANCEL]]</div>
 	</div>
 </body>
 </rml>

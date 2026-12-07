@@ -13,7 +13,6 @@
 
 #include "point.h"
 #include "sun.h"
-#include "ui/screens/waitbox/uiwaitbox.h"
 #include "win.h"
 
 class ShapeSet;
@@ -41,13 +40,19 @@ class ProgressScreenClass
 
 		int Get_Bar_Width(void) const;
 
+		void Announce_Milestones(void);
+		void Progress_Changed(Point2D pt = Point2D(-1,-1));
+
 		void Set_Graphic_Data(const char * progbar, const char * background = NULL, const char * string = NULL, Point2D pt=Point2D(-1,-1));
 		void Display_Progress(Point2D pt = Point2D(-1,-1));
 
 		void Begin_Dialog(void);
 		void End_Dialog(void);
+
+		// Is the dialog presentation up, whichever of the two it is?
+		bool Has_Dialog(void) const { return(IsOverlay); }
+
 	private:
-		void Advance_Milestone(int index, Point2D pt);
 
 	public:
 		/*
@@ -98,10 +103,11 @@ class ProgressScreenClass
 		char PlayerCount;
 
 		/*
-		 * The notice shown instead of the full-screen progress display when the caller asks
-		 * for one, for work that must not take over the screen.
+		 * If the progress is presented as a screen of its own rather than on the full
+		 * screen, then this flag will be true. That screen draws its own frame and bar, so
+		 * the routines that paint into the game's surfaces stand aside for it.
 		 */
-		UIWaitBoxClass Box;
+		bool IsOverlay;
 
 		/*
 		 * This is the center of the progress bar display, expressed in screen pixels. A job
@@ -115,9 +121,6 @@ class ProgressScreenClass
 		 * only when the progress first passes its threshold, so that none of them repeat.
 		 */
 		int Percentage;
-
-		int Reached;
-		int Printed;
 };
 
 extern ProgressScreenClass Progress;

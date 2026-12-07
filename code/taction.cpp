@@ -61,6 +61,7 @@
 #include "empulse.h"
 #include "foot.h"
 #include "globals.h"
+#include "hostclock.h"
 #include "house.h"
 #include "houstype.h"
 #include "incdec.h"
@@ -75,7 +76,6 @@
 #include "rules.h"
 #include "savestream.h"
 #include "scenario.h"
-#include "scheme.h"
 #include "session.h"
 #include "sun.h"
 #include "super.h"
@@ -103,10 +103,8 @@
 #include "draw.hh"
 #include "need.hh"
 
-#include <chrono>
 #include <cstdio>
 #include <limits>
-#include <thread>
 
 DynamicVectorClass<TActionClass *> Actions;
 
@@ -1158,24 +1156,15 @@ bool TActionClass::TAction_ALL_CHANGE_HOUSE(HouseClass * house, ObjectClass * , 
 
 /// <summary>
 /// Displays a line of tutorial text to the player.
-/// TriggerRect.X picks the color by its position in [Colors], and an unknown position uses
-/// the local player's color. A positive TriggerRect.Y sets the display time in seconds;
-/// otherwise the message uses the rules' message delay.
+/// This routine handles the trigger action that posts a message onto the tactical map. The
+/// message expires after the message delay specified in the rules.
 /// </summary>
 bool TActionClass::TAction_TEXT_TRIGGER(HouseClass * , ObjectClass * , TriggerClass * , Cell const & )
 {
-	int duration = Rule->MessageDelay * TICKS_PER_MINUTE;
-	if (TriggerRect.Y > 0) {
-		// The message list adds the timeout to TickCount as an int, so leave room for that sum.
-		duration = std::min(TriggerRect.Y, std::numeric_limits<int>::max() / 2 / TIMER_SECOND) * TIMER_SECOND;
-	}
-
-	int color = TriggerRect.X * 2;
-	if (color < 0 || color >= ColorSchemes.Count()) {
-		color = PlayerPtr->Scheme;
-	}
-
-	Session.Messages.Add_Message(NULL, 0, TutorialText.Fetch(Data.Value), color, TextPrintType(TPF_6PT_GRAD|TPF_USE_GRAD_PAL|TPF_FULLSHADOW), duration);
+	/*
+	**	Display a text message overlayed onto the tactical map.
+	*/
+	Session.Messages.Add_Message(NULL, 0, TutorialText.Fetch(Data.Value), 0, TextPrintType(TPF_6PT_GRAD|TPF_USE_GRAD_PAL|TPF_FULLSHADOW), Rule->MessageDelay * TICKS_PER_MINUTE);
 	return(true);
 }
 
@@ -1286,18 +1275,17 @@ bool TActionClass::TAction_CLEAR_GLOBAL(HouseClass * , ObjectClass * , TriggerCl
 
 
 /// <summary>
-/// Reveals the map around a waypoint to every player who has not already been granted full
-/// vision. The radius comes from the rules file.
+/// Reveals the map around a waypoint.
+/// This routine handles the trigger action that uncovers a patch of terrain for the player.
+/// The radius comes from the rules file, and nothing is revealed once the player has already
+/// been granted full vision.
 /// </summary>
 bool TActionClass::TAction_REVEAL_SOME(HouseClass * , ObjectClass * , TriggerClass * , Cell const & )
 {
-	Cell waypoint = Scen->Get_Waypoint_Cell(Data.Value);
-	int height = Map[waypoint].Height + ((Map[waypoint].IsUnderBridge || Map[waypoint].WasUnderBridge) ? BRIDGE_CELL_HEIGHT : 0);
-	for (int index = 0; index < Houses.Count(); index++) {
-		HouseClass * house = Houses[index];
-		if (house->Is_Player_View() && !house->IsVisionary) {
-			Map.Sight_From(Coord(waypoint - Cell(height/2, height/2)) + Coord(0, 0, height * LEVEL_LEPTON_H), Rule->RevealTriggerRadius, house, false ,false, false, true);
-		}
+	if (!PlayerPtr->IsVisionary) {
+		Cell waypoint = Scen->Get_Waypoint_Cell(Data.Value);
+		int height = Map[waypoint].Height + ((Map[waypoint].IsUnderBridge || Map[waypoint].WasUnderBridge) ? BRIDGE_CELL_HEIGHT : 0);
+		Map.Sight_From(Coord(waypoint - Cell(height/2, height/2)) + Coord(0, 0, height * LEVEL_LEPTON_H), Rule->RevealTriggerRadius, PlayerPtr, false ,false, false, true);
 	}
 	return(true);
 }
@@ -1317,16 +1305,14 @@ bool TActionClass::TAction_REDUCE_TIBERIUM(HouseClass * , ObjectClass * , Trigge
 
 
 /// <summary>
-/// Reveals the movement zone that a waypoint sits in to every player who has not already
-/// been granted full vision, leaving terrain that cannot be driven to still shrouded.
+/// Reveals the movement zone that a waypoint sits in.
+/// This routine handles the trigger action that uncovers a whole landmass at once, leaving
+/// terrain the player cannot drive to still shrouded.
 /// </summary>
 bool TActionClass::TAction_REVEAL_ZONE(HouseClass * , ObjectClass * , TriggerClass * , Cell const & )
 {
-	int zone = Map.Get_Cell_Zone(Scen->Get_Waypoint_Cell(Data.Value), MZONE_CRUSHER);
-
-	for (int index = 0; index < Houses.Count(); index++) {
-		HouseClass * house = Houses[index];
-		if (!house->Is_Player_View() || house->IsVisionary) continue;
+	if (!PlayerPtr->IsVisionary) {
+		int zone = Map.Get_Cell_Zone(Scen->Get_Waypoint_Cell(Data.Value), MZONE_CRUSHER);
 
 		Map.Reset_Local_Iterator();
 		CellClass *cellptr = Map.Local_Iterate();
@@ -1334,7 +1320,7 @@ bool TActionClass::TAction_REVEAL_ZONE(HouseClass * , ObjectClass * , TriggerCla
 		while (cellptr) {
 			if (Map.Get_Cell_Zone(cellptr->CellID, MZONE_CRUSHER) == zone) {
 				int height = cellptr->Height/2;
-				Map.Sight_From(Coord(cellptr->CellID - Cell(height/2, height/2)) + Coord(0, 0, height * LEVEL_LEPTON_H), 2, house, false, false, false, true);
+				Map.Sight_From(Coord(cellptr->CellID - Cell(height/2, height/2)) + Coord(0, 0, height * LEVEL_LEPTON_H), 2, PlayerPtr, false, false, false, true);
 			}
 			cellptr = Map.Local_Iterate();
 		}
@@ -1345,27 +1331,24 @@ bool TActionClass::TAction_REVEAL_ZONE(HouseClass * , ObjectClass * , TriggerCla
 
 
 /// <summary>
-/// Reveals the entire map to every player and marks each as visionary, so that the later
-/// reveal actions know there is nothing left to uncover for them.
+/// Reveals the entire map to the player.
+/// This routine handles the trigger action that lifts the shroud everywhere. The player is
+/// marked as visionary so that the later reveal actions know there is nothing left to
+/// uncover.
 /// </summary>
 bool TActionClass::TAction_REVEAL_ALL(HouseClass * , ObjectClass * , TriggerClass * , Cell const & )
 {
-	for (int index = 0; index < Houses.Count(); index++) {
-		HouseClass * house = Houses[index];
-		if (!house->Is_Player_View() || house->IsVisionary) continue;
-
-		house->IsVisionary = true;
+	if (!PlayerPtr->IsVisionary) {
+		PlayerPtr->IsVisionary = true;
 
 		Map.Reset_Iterator();
 		CellClass *cellptr = Map.Iterate();
 
 		while (cellptr) {
-			Map.Map_Cell(cellptr->CellID, house);
+			Map.Map_Cell(cellptr->CellID, PlayerPtr);
 			cellptr = Map.Iterate();
 		}
-		if (house == PlayerPtr) {
-			Map.Flag_To_Redraw(GS_REDRAW_TACTICAL);
-		}
+		Map.Flag_To_Redraw(GS_REDRAW_TACTICAL);
 	}
 	return(true);
 }
@@ -1494,13 +1477,11 @@ bool TActionClass::TAction_PLAY_SOUND_RANDOM(HouseClass * , ObjectClass * , Trig
 	for (int index = 0; index < WAYPT_COUNT; index++) {
 		if (Scen->Is_Valid_Waypoint(index)) {
 			list[count++] = Scen->Get_Waypoint_Cell(index);
-			if (count == ARRAY_SIZE(list)) break;
+			if (count == sizeof(list)) break;
 		}
 	}
 
-	if (count > 0) {
-		Sound_Effect(Data.Sound, Coord(list[Random_Pick(0, count-1)]));
-	}
+	Sound_Effect(Data.Sound, Coord(list[Random_Pick(0, count-1)]));
 	return(true);
 }
 
@@ -1658,7 +1639,9 @@ bool TActionClass::TAction_FIRE_SALE(HouseClass * , ObjectClass * , TriggerClass
 
 
 /// <summary>
-/// Sets the named house's legacy alert flag without enabling team creation.
+/// Puts a house on alert.
+/// An alerted house will build and dispatch its autocreate teams, which is how a
+/// computer opponent is woken up part way through a mission.
 /// </summary>
 bool TActionClass::TAction_AUTOCREATE(HouseClass * , ObjectClass * , TriggerClass * trig, Cell const & )
 {
@@ -2070,7 +2053,7 @@ bool TActionClass::TAction_ZOOM_IN(HouseClass * , ObjectClass * , TriggerClass *
 	Map.Flag_To_Redraw();
 	Map.Render();
 
-	std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+	Host_Sleep(1000);
 	return(true);
 }
 
@@ -2095,16 +2078,13 @@ bool TActionClass::TAction_ZOOM_OUT(HouseClass * , ObjectClass * , TriggerClass 
 
 
 /// <summary>
-/// Shrouds the entire map again for every player, except one who sees the whole map.
+/// Shrouds the entire map once more.
+/// This routine is used to hide the map from the player again, as if it had never been
+/// explored at all.
 /// </summary>
 bool TActionClass::TAction_RESHROUD(HouseClass * , ObjectClass * , TriggerClass * , Cell const & )
 {
-	for (int index = 0; index < Houses.Count(); index++) {
-		HouseClass * house = Houses[index];
-		if (house->Is_Player_View() && !house->Sees_Whole_Map()) {
-			Map.Shroud_The_Map(house);
-		}
-	}
+	Map.Shroud_The_Map();
 	return(true);
 }
 
@@ -2199,7 +2179,7 @@ bool TActionClass::TAction_ENABLE_TRIGGER(HouseClass * , ObjectClass * , Trigger
 {
 	if (Trigger != NULL && Trigger->Is_Enabled_At(Scen->Difficulty)) {
 		for (int index = 0; index < Triggers.Count(); index++) {
-			if (Triggers[index]->Class == Trigger && !Triggers[index]->Is_Enabled()) {
+			if (Triggers[index]->Class == Trigger) {
 				Triggers[index]->Enable();
 			}
 		}
@@ -2629,7 +2609,7 @@ bool TActionClass::TAction_MAKE_ELITE(HouseClass * , ObjectClass * , TriggerClas
 				techno->Tag != NULL &&
 				techno->Tag->Is_Trigger_Attached(trig)) {
 
-			techno->Veterancy.Set_Elite(false);
+			techno->Veterancy.Set_Elite(true);
 			success = true;
 		}
 	}

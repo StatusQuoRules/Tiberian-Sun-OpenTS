@@ -41,10 +41,12 @@
 
 #include "mplayer.h"
 
+#include "_surface.h"
 #include "addon.h"
+#include "init.h"
 #include "msgbox.h"
 #include "session.h"
-#include "ui/screens/menu/uimenu.h"
+#include "ui/uimpselect.h"
 
 class ListClass;
 
@@ -60,26 +62,14 @@ GameType Select_MPlayer_Game (void)
 		return(retval);
 	}
 
-	bool firestorm = (Addon_Installed(ADDON_FIRESTORM) == ADDON_FIRESTORM);
+	UIMPSelectPresenterClass screen;
+	screen.Refresh();
 
-	UIMenuState menu;
-	menu.Kind = firestorm ? UI_MENU_MULTIPLAYER_FIRESTORM : UI_MENU_MULTIPLAYER;
-	menu.Title = "Select Multiplayer Game";
-	menu.Items.push_back(UIMenuItemType{"Internet", GAME_INTERNET, false});
-	if (firestorm) {
-		menu.Items.push_back(UIMenuItemType{"World Domination! (Internet)", GAME_WDT, false});
-	}
-	menu.Items.push_back(UIMenuItemType{"Network", GAME_IPX, true});
-	menu.Items.push_back(UIMenuItemType{"Skirmish", GAME_SKIRMISH, true});
-	menu.Items.push_back(UIMenuItemType{"Main Menu", GAME_NORMAL, true});
-	UI_Menu_Place(menu);
-
-	int chosen = UI_Menu_Dialog(menu, GAME_NORMAL);
-	if (chosen == GAME_IPX || chosen == GAME_SKIRMISH) {
-		retval = (GameType)chosen;
+	if (UI_MPlayer_Select_Screen(screen).Outcome != UIResult::OUTCOME_FAILED_TO_OPEN) {
+		retval = (GameType)screen.Session_Type();
+		Session.Read_Scenario_Descriptions();
 	}
 
-	Session.Read_Scenario_Descriptions();
 	return(retval);
 }	/* end of Select_MPlayer_Game */
 

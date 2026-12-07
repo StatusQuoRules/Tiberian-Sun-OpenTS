@@ -13,50 +13,41 @@
 
 #pragma once
 
-#include "ui/screens/netlobby/uinetlobby.h"
 #include "win.h"
+
+#include "netdlg.h"
 
 struct GlobalPacketType;
 class IPXAddressClass;
 
+/*
+**	The lobby's own state, shared by the game list, host and guest screens.
+*/
+extern int CurGame;
+extern JoinStateType JoinState;
+extern bool Net2IsGameListActive;
 
-enum Net2LobbyPhaseType
-{
-	NET2_LOBBY_NONE,
-	NET2_LOBBY_GAME_LIST,
-	NET2_LOBBY_HOST,
-	NET2_LOBBY_GUEST
-};
+void Send_Join_Queries(int gamenow, int playernow, int chatnow, int init = 0);
+void Net2ServiceGameList(void);
 
-extern Net2LobbyPhaseType Net2LobbyPhase;
+// One pass of the lobby's own maintenance: service the transport, answer the join protocol,
+// broadcast the host's options and age out what has gone quiet. Both of the lobby's drivers
+// run this once per pass, through the presenter's Service.
+void Net2ServiceLobby(void);
 
-void Net2_Show_Lobby(Net2LobbyPhaseType phase);
-void Net2_Close_Lobby(void);
-
-UINetChoice Net2Response(void);
-int Net2CurrentGame(void);
-
-bool Net2_Service_Lobby(void);
-
-int Net2Country_At(int index);
-
-void Net2Select_Game(int index);
-void Net2Host_Take_Color(int color);
-void Net2Request_House_And_Color(int house, int color);
-void Net2Send_Chat(char const * text);
-void Net2Set_Handle(char const * name);
-void Net2Kick(char const * name);
-void Net2Pick_Map(void);
-void Net2Join_Game(void);
-void Net2Host_Game(void);
-bool Net2Can_Start(void);
+// Which of the lobby's three screens is up, as its dialog identifier, or 0 when none is.
+// A document has no window, so this answers for both presentations.
+int Net2LobbyScreenID(void);
 
 int Net2FirstFreeColor(int reqcolor, int index);
 bool Net2Callback(void);
+void Net2DisplayUsers(void);
 bool Net2Init_Network(void);
 void Net2EncodeGameopt(char *out);
 void Net2SetAccept(char *who, int status);
 int Net2GetAccept(char *who);
 int Net2SetHouseAndColor(char *who, int house, int color);
+bool Decrypt_Serial(char *buffer);
 bool Net2Remote_Connect(void);
 bool Process_Global_Packet(GlobalPacketType *packet, IPXAddressClass *address);
+void Net2DisplayGameList(void);

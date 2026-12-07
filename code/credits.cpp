@@ -115,9 +115,10 @@ void CreditClass::Graphic_Logic(bool forced)
 		**	effect was requested.
 		*/
 		if (IsAudible) {
-			int tick = IsUp ? 0 : 1;
-			if (tick < Rule->CreditTicks.Count()) {
-				Sound_Effect(VocType(Rule->CreditTicks[tick]), .5);
+			if (IsUp) {
+				Sound_Effect(VocType(Rule->CreditTicks[0]), .5);
+			} else  {
+				Sound_Effect(VocType(Rule->CreditTicks[1]), .5);
 			}
 		}
 
@@ -136,7 +137,7 @@ void CreditClass::Graphic_Logic(bool forced)
 				Fancy_Text_Print(TXT_TIME_FORMAT_NO_HOURS, *SidebarSurface, SidebarSurface->Get_Rect(), Point2D(xx, 0), ColorSchemes[0], TBLACK, TextPrintType(TPF_USE_GRAD_PAL|TPF_CENTER|TPF_METAL12), minutes, seconds);
 			}
 		} else {
-			Fancy_Text_Print("%d", *SidebarSurface, SidebarSurface->Get_Rect(), Point2D(xx, 0), ColorSchemes[0], TBLACK, TextPrintType(TPF_USE_GRAD_PAL|TPF_CENTER|TPF_METAL12), Current);
+			Fancy_Text_Print("%ld", *SidebarSurface, SidebarSurface->Get_Rect(), Point2D(xx, 0), ColorSchemes[0], TBLACK, TextPrintType(TPF_USE_GRAD_PAL|TPF_CENTER|TPF_METAL12), Current);
 		}
 
 		if (Scen->MissionTimer.Is_Active()) {

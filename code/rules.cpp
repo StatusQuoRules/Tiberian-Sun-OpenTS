@@ -82,7 +82,6 @@
 #include "savestream.h"
 #include "scheme.h"
 #include "script.h"
-#include "session.h"
 #include "side.h"
 #include "smudtype.h"
 #include "stimer.h"
@@ -172,11 +171,6 @@ RulesClass::RulesClass(void) :
 	InfantryReserve(2000),
 	InfantryBaseMult(2),
 	SoloCrateMoney(2000),
-	CrateMoneyBonus(900),
-	IsArmorCrateStacking(false),
-	IsFirepowerCrateStacking(false),
-	IsArmorCrateStackingAdditive(false),
-	IsFirepowerCrateStackingAdditive(false),
 	UnitCrateType(NULL),
 	PatrolTime(.016),
 	CloakDelay(0),
@@ -233,7 +227,6 @@ RulesClass::RulesClass(void) :
 	IsComputerParanoid(true),
 	IsCurleyShuffle(false),
 	IsMultiMCV(false),
-	IsRecheckPrerequisites(false),
 	IsBlendedFog(true),
 	IsCompEasyBonus(true),
 	IsFineDifficulty(false),
@@ -419,7 +412,6 @@ RulesClass::RulesClass(void) :
 	TiberiumStrength(10),
 	MinLowPowerProductionSpeed(.5),
 	MultipleFactory(1),
-	MultipleFactoryCap(0),
 	CraterLevel(4),
 	TreeFlammability(.1),
 	MissileSpeedVar(.25),
@@ -541,8 +533,6 @@ RulesClass::RulesClass(void) :
 	GDIBaseDefenseCoefficient(1),
 	ComputerBaseDefenseResponse(3),
 	AIDetectDisguise(false),
-	FireSaleKeepThreshold(8),
-	FireSaleStructureWeight(2),
 	MaximumBaseDefenseValue(60),
 	BaseUnit(),
 	HarvesterUnit(),
@@ -605,13 +595,7 @@ RulesClass::RulesClass(void) :
 	HunterSeekerDescendProximity(0),
 	HunterSeekerDescentSpeed(0),
 	HunterSeekerAscentSpeed(0),
-	HunterSeekerEmergeSpeed(0),
-	UpgradeVeteranSound(VOC_NONE),
-	UpgradeEliteSound(VOC_NONE),
-	VoxUnitPromoted(VOX_NONE),
-	VeteranFlashTimer(0),
-	EliteFlashTimer(0),
-	ComesNearWaypointDistance(CELL_LEPTON_W * 5)
+	HunterSeekerEmergeSpeed(0)
 {
 	/// nothing
 }
@@ -631,13 +615,11 @@ RulesClass::~RulesClass(void)
 /// <summary>
 /// Builds the game's rule data from scratch.
 /// This routine wipes every object type heap clean, reloads the art database, and then
-/// processes the rule file supplied. The language, Firestorm and multiplayer rule files are
-/// layered over the top afterwards, so that each may override what came before it. The
-/// caller's own overrides are applied after this returns, so a scenario outranks them all.
+/// processes the rule file supplied. The Firestorm and language specific rule files are
+/// layered over the top afterwards, so that each may override what came before it.
 /// </summary>
 /// <remarks>Every type object in the game is destroyed here, so nothing may be holding a
-/// pointer to one when this routine is called. The scalars are not reset first, so one no
-/// file names keeps the value the last game left it with.</remarks>
+/// pointer to one when this routine is called.</remarks>
 void RulesClass::Initialize(CCINIClass const & ini)
 {
 	while (ColorSchemes.Count()) {
@@ -740,20 +722,6 @@ void RulesClass::Initialize(CCINIClass const & ini)
 		langfsini.Load(langfsfile, false);
 		Addition(langfsini);
 	}
-
-	// A pass over an empty database still walks every type heap, so the section counts keep
-	// that cost off a deployment that ships neither file.
-	if (Session.Type != GAME_NORMAL) {
-		if (MPRuleINI.Section_Count() > 0) {
-			DebugString("Processing %s\n", DeploymentConfig.MultiplayerRulesFile.c_str());
-			Addition(MPRuleINI);
-		}
-
-		if (Addon_Enabled(ADDON_FIRESTORM) == true && FSMPRuleINI.Section_Count() > 0) {
-			DebugString("Processing %s\n", DeploymentConfig.MultiplayerRulesExpansionFile.c_str());
-			Addition(FSMPRuleINI);
-		}
-	}
 }
 
 
@@ -792,7 +760,6 @@ bool RulesClass::Addition(CCINIClass const & ini)
 	Do_VoxelAnimTypes(ini);
 	Do_ParticleTypes(ini);
 	Do_ParticleSystemTypes(ini);
-	Do_Tiberiums(ini);
 
 	Jumpjet_Controls(ini);
 	MPlayer(ini);
@@ -808,10 +775,11 @@ bool RulesClass::Addition(CCINIClass const & ini)
 	Combat_Damage(ini);
 	Audio_Visual_Rules(ini);
 	Special_Weapons(ini);
+	bool result = TiberiumClass::Process(ini);
 
 	BEnd(BENCH_RULES);
 
-	return(true);
+	return(result);
 }
 
 
@@ -952,13 +920,6 @@ bool RulesClass::Audio_Visual_Rules(CCINIClass const & ini)
 
 		EMPulseSparkles = TGet_Class(ini, AUDIOVISUAL, "EMPulseSparkles", EMPulseSparkles);
 		WebbedInfantry = TGet_Class(ini, AUDIOVISUAL, "WebbedInfantry", WebbedInfantry);
-
-		UpgradeVeteranSound = ini.Get_VocType(AUDIOVISUAL, "UpgradeVeteranSound", UpgradeVeteranSound);
-		UpgradeEliteSound = ini.Get_VocType(AUDIOVISUAL, "UpgradeEliteSound", UpgradeEliteSound);
-		VoxUnitPromoted = ini.Get_VoxType(AUDIOVISUAL, "VoxUnitPromoted", VoxUnitPromoted);
-		VeteranFlashTimer = ini.Get_Int(AUDIOVISUAL, "VeteranFlashTimer", VeteranFlashTimer);		
-		EliteFlashTimer = ini.Get_Int(AUDIOVISUAL, "EliteFlashTimer", EliteFlashTimer);
-
 		return(true);
 	}
 	return(false);
@@ -986,11 +947,6 @@ bool RulesClass::Crate_Rules(CCINIClass const & ini)
 		CrateTime = ini.Get_Float(CRATERULES, "CrateRegen", CrateTime);
 		UnitCrateType = TGet_Class(ini, CRATERULES, "UnitCrateType", UnitCrateType);
 		SoloCrateMoney = ini.Get_Int(CRATERULES, "SoloCrateMoney", SoloCrateMoney);
-		CrateMoneyBonus = ini.Get_Int(CRATERULES, "CrateMoneyBonus", CrateMoneyBonus);
-		IsArmorCrateStacking = ini.Get_Bool(CRATERULES, "ArmorCrateStacks", IsArmorCrateStacking);
-		IsFirepowerCrateStacking = ini.Get_Bool(CRATERULES, "FirepowerCrateStacks", IsFirepowerCrateStacking);
-		IsArmorCrateStackingAdditive = ini.Get_Bool(CRATERULES, "ArmorCrateStacksAdditively", IsArmorCrateStackingAdditive);
-		IsFirepowerCrateStackingAdditive = ini.Get_Bool(CRATERULES, "FirepowerCrateStacksAdditively", IsFirepowerCrateStackingAdditive);
 		SilverCrate = ini.Get_CrateType(CRATERULES, "SilverCrate", SilverCrate);
 		WoodCrate = ini.Get_CrateType(CRATERULES, "WoodCrate", WoodCrate);
 		//WaterCrate = ini.Get_CrateType(CRATERULES, "WaterCrate", WaterCrate);
@@ -1124,7 +1080,6 @@ bool RulesClass::General(CCINIClass const & ini)
 		AircraftFogReveal = ini.Get_Int(GENERAL, "AircraftFogReveal", AircraftFogReveal);
 		MinLowPowerProductionSpeed = ini.Get_Float(GENERAL, "MinProductionSpeed", MinLowPowerProductionSpeed);
 		MultipleFactory = ini.Get_Float(GENERAL, "MultipleFactory", MultipleFactory);
-		MultipleFactoryCap = ini.Get_Int(GENERAL, "MultipleFactoryCap", MultipleFactoryCap);
 		CraterLevel = ini.Get_Int(GENERAL, "CraterLevel", CraterLevel);
 		TreeFlammability = ini.Get_Float(GENERAL, "TreeFlammability", TreeFlammability);
 		MissileROTVar = ini.Get_Float(GENERAL, "MissileROTVar", MissileROTVar);
@@ -1190,7 +1145,6 @@ bool RulesClass::General(CCINIClass const & ini)
 		Crew = TGet_Class(ini, GENERAL, "Crew", Crew);
 		IsCurleyShuffle = ini.Get_Bool(GENERAL, "CurleyShuffle", IsCurleyShuffle);
 		IsMultiMCV = ini.Get_Bool(GENERAL, "MultiMCV", IsMultiMCV);
-		IsRecheckPrerequisites = ini.Get_Bool(GENERAL, "RecheckPrerequisites", IsRecheckPrerequisites);
 		IsFineDifficulty = ini.Get_Bool(GENERAL, "FineDiffControl", IsFineDifficulty);
 		TeamDelays = ini.Get_IntList(GENERAL, "TeamDelays", TeamDelays);
 		AIHateDelays = ini.Get_IntList(GENERAL, "AIHateDelays", AIHateDelays);
@@ -1325,6 +1279,14 @@ bool RulesClass::General(CCINIClass const & ini)
 		VeinDamage = ini.Get_Int(GENERAL, "VeinDamage", VeinDamage);
 		VeinholeTypeClass = TGet_Class(ini, GENERAL, "VeinholeTypeClass", VeinholeTypeClass);
 		MaximumQueuedObjects = ini.Get_Int(GENERAL, "MaximumQueuedObjects", MaximumQueuedObjects);
+		// The player's own setting raises (or sets) the production queue limit over the rules;
+		// [Options] MaximumQueuedObjects in the config file, 99 unless set, 0 to keep the rules value.
+		{
+			int const queuelimit = ConfigINI.Get_Int("Options", "MaximumQueuedObjects", 99);
+			if (queuelimit > 0) {
+				MaximumQueuedObjects = queuelimit;
+			}
+		}
 		MaxWaypointPathLength = ini.Get_Int(GENERAL, "MaxWaypointPathLength", MaxWaypointPathLength);
 		TreeStrength = ini.Get_Int(GENERAL, "TreeStrength", TreeStrength);
 		DropPodInfantryMinimum = ini.Get_Int(GENERAL, "DropPodInfantryMinimum", DropPodInfantryMinimum);
@@ -1333,7 +1295,6 @@ bool RulesClass::General(CCINIClass const & ini)
 		EngineerCaptureLevel = (float)ini.Get_Float(GENERAL, "EngineerCaptureLevel", EngineerCaptureLevel);
 		EngineerDamage = (float)ini.Get_Float(GENERAL, "EngineerDamage", EngineerDamage);
 		TalkBubbleTime = int(TIMER_SECOND * ini.Get_Float(GENERAL, "TalkBubbleTime", TalkBubbleTime * (1.0f/TIMER_SECOND)));
-		ComesNearWaypointDistance = ini.Get_Int(GENERAL, "ComesNearWaypointDistance", ComesNearWaypointDistance);
 		return(true);
 	}
 	return(false);
@@ -1780,26 +1741,6 @@ bool RulesClass::Do_ParticleSystemTypes(CCINIClass const & ini)
 }
 
 
-/// <summary>
-/// Creates the tiberium types declared in the control file.
-/// Each entry of the tiberium list names a type, which is created if the game has not heard
-/// of it before and one of the four slots is free.
-/// </summary>
-/// <returns>bool; Were any tiberium types declared?</returns>
-bool RulesClass::Do_Tiberiums(CCINIClass const & ini)
-{
-	static char const * const TIBERIUMS = "Tiberiums";
-	char buffer[32];
-	int count = ini.Entry_Count(TIBERIUMS);
-	for (int i = 0; i < count; i++) {
-		if (ini.Get_String(TIBERIUMS, ini.Get_Entry(TIBERIUMS, i), "", buffer, sizeof(buffer))) {
-			TiberiumClass::Find_Or_Make(buffer);
-		}
-	}
-	return(count > 0);
-}
-
-
 /***********************************************************************************************
  * RulesClass::AI -- Processes the AI control constants from the database.                     *
  *                                                                                             *
@@ -1883,8 +1824,6 @@ bool RulesClass::AI(CCINIClass const & ini)
 		MaximumBaseDefenseValue = ini.Get_Int(AI, "MaximumBaseDefenseValue", MaximumBaseDefenseValue);
 		ComputerBaseDefenseResponse = ini.Get_Int(AI, "ComputerBaseDefenseResponse", ComputerBaseDefenseResponse);
 		AIDetectDisguise = ini.Get_Bool(AI, "AIDetectDisguise", AIDetectDisguise);
-		FireSaleKeepThreshold = ini.Get_Int(AI, "FireSaleKeepThreshold", FireSaleKeepThreshold);
-		FireSaleStructureWeight = ini.Get_Int(AI, "FireSaleStructureWeight", FireSaleStructureWeight);
 		return(true);
 	}
 	return(false);
@@ -2259,7 +2198,6 @@ void RulesClass::Serialize(SaveStreamClass & stream)
 	stream.Serialize(TiberiumStrength);
 	stream.Serialize(MinLowPowerProductionSpeed);
 	stream.Serialize(MultipleFactory);
-	stream.Serialize(MultipleFactoryCap);
 	stream.Serialize(CraterLevel);
 	stream.Serialize(TreeFlammability);
 	stream.Serialize(MissileSpeedVar);
@@ -2381,8 +2319,6 @@ void RulesClass::Serialize(SaveStreamClass & stream)
 	stream.Serialize(GDIBaseDefenseCoefficient);
 	stream.Serialize(ComputerBaseDefenseResponse);
 	stream.Serialize(AIDetectDisguise);
-	stream.Serialize(FireSaleKeepThreshold);
-	stream.Serialize(FireSaleStructureWeight);
 	stream.Serialize(MaximumBaseDefenseValue);
 	stream.Serialize(BaseUnit);
 	stream.Serialize(HarvesterUnit);
@@ -2471,11 +2407,6 @@ void RulesClass::Serialize(SaveStreamClass & stream)
 	stream.Serialize(InfantryReserve);
 	stream.Serialize(InfantryBaseMult);
 	stream.Serialize(SoloCrateMoney);
-	stream.Serialize(CrateMoneyBonus);
-	stream.Serialize(IsArmorCrateStacking);
-	stream.Serialize(IsFirepowerCrateStacking);
-	stream.Serialize(IsArmorCrateStackingAdditive);
-	stream.Serialize(IsFirepowerCrateStackingAdditive);
 	stream.Serialize(TreeStrength);
 	stream.Serialize(UnitCrateType);
 	stream.Serialize(PatrolTime);
@@ -2610,7 +2541,6 @@ void RulesClass::Serialize(SaveStreamClass & stream)
 	stream.Serialize(IsComputerParanoid);
 	stream.Serialize(IsCurleyShuffle);
 	stream.Serialize(IsMultiMCV);
-	stream.Serialize(IsRecheckPrerequisites);
 	stream.Serialize(IsBlendedFog);
 	stream.Serialize(IsCompEasyBonus);
 	stream.Serialize(IsFineDifficulty);
@@ -2647,12 +2577,6 @@ void RulesClass::Serialize(SaveStreamClass & stream)
 	stream.Serialize(PrerequisiteNodFactory);
 	stream.Serialize(EngineerCaptureLevel);
 	stream.Serialize(EngineerDamage);
-	stream.Serialize(UpgradeVeteranSound);
-	stream.Serialize(UpgradeEliteSound);
-	stream.Serialize(VoxUnitPromoted);
-	stream.Serialize(VeteranFlashTimer);
-	stream.Serialize(EliteFlashTimer);
-	stream.Serialize(ComesNearWaypointDistance);
 }
 
 
@@ -2995,13 +2919,16 @@ bool RulesClass::Objects(CCINIClass const & ini)
 		InfantryTypes[iindex]->Read_INI(ini);
 	}
 
-	int windex;
-	for (windex = 0; windex < Weapons.Count(); windex++) {
-		Weapons[windex]->Read_INI(ini);
-	}
-
-	for (int proj = 0; proj < BulletTypes.Count(); proj++) {
-		BulletTypes[proj]->Read_INI(ini);
+	int windex = 0;
+	int proj = 0;
+	// Airburst projectiles can discover weapons after the first weapon pass.
+	while (windex < Weapons.Count() || proj < BulletTypes.Count()) {
+		while (windex < Weapons.Count()) {
+			Weapons[windex++]->Read_INI(ini);
+		}
+		while (proj < BulletTypes.Count()) {
+			BulletTypes[proj++]->Read_INI(ini);
+		}
 	}
 
 	for (int whead = 0; whead < ::Warheads.Count(); whead++) {
@@ -3040,10 +2967,6 @@ bool RulesClass::Objects(CCINIClass const & ini)
 		VoxelAnimTypes[vindex]->Read_INI(ini);
 	}
 
-	for (int tibindex = 0; tibindex < Tiberiums.Count(); tibindex++) {
-		Tiberiums[tibindex]->Read_INI(ini);
-	}
-
 	/*
 	**	Fetch the mission control values.
 	*/
@@ -3060,9 +2983,7 @@ bool RulesClass::Objects(CCINIClass const & ini)
 /// Fetches the identifying checksum of the main rule file.
 /// This routine is used when comparing rule versions between machines, so that a
 /// multiplayer game can be refused when the players are not running the same rules. The
-/// Firestorm rule file is folded into the result whenever that addon is enabled, and each
-/// multiplayer rule file whenever it supplied a section. An absent file has to leave the
-/// result alone, because an empty database still hashes to a value of its own.
+/// Firestorm rule file is folded into the result whenever that addon is enabled.
 /// </summary>
 /// <returns>Returns with the unique ID of the rules currently in force.</returns>
 int RulesClass::Get_Rule_Unique_ID(void)
@@ -3070,12 +2991,6 @@ int RulesClass::Get_Rule_Unique_ID(void)
 	int id = RuleINI->Get_Unique_ID();
 	if (Addon_Enabled(ADDON_FIRESTORM)) {
 		id += FSRuleINI.Get_Unique_ID();
-	}
-	if (MPRuleINI.Section_Count() > 0) {
-		id += MPRuleINI.Get_Unique_ID();
-	}
-	if (Addon_Enabled(ADDON_FIRESTORM) && FSMPRuleINI.Section_Count() > 0) {
-		id += FSMPRuleINI.Get_Unique_ID();
 	}
 	return(id);
 }

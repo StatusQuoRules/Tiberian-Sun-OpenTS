@@ -37,51 +37,36 @@
 
 #include "_keyboar.h"
 #include "_map.h"
-#include "_xmouse.h"
 #include "data.h"
+#include "dbgprint.h"
+#include "gamedlg.h"
 #include "language/language.h"
+#include "loaddlg.h"
+#include "queue.h"
 #include "restate.h"
+#include "savemgr.h"
 #include "scenario.h"
-#include "ui/screens/abort/uiabort.h"
-#include "ui/screens/gameopt/uigameopt.h"
+#include "stats.h"
+#include "ui/uiabort.h"
+#include "ui/uigameoptions.h"
+
+#include "special.hh"
 
 
-/// <summary>
-/// Displays the in game options dialog.
-/// This routine is used by the special dialog handler when the player calls up the options
-/// screen. Which dialog appears depends on the kind of game in progress. Game input stays
-/// locked out for as long as the dialog is up, and if the player asked for the mission
-/// briefing it is restated on the way out.
-/// </summary>
-void Game_Options_Dialog(void)
+
+// What the driver does on the way out. The briefing is restated after the screen has gone,
+// which is where the dialog driver restated it.
+static void Game_Options_Finish(UIGameOptionsPresenterClass const & screen)
 {
-	IgnoreInput = true;
 	Keyboard->Clear();
 
-	UIGameOptionsChoice const choice = UI_Game_Options_Dialog();
-
-	switch (choice) {
-		case UI_GAME_OPTIONS_CONTROLS:
-			SpecialDialog = SDLG_SETTINGS;
-			break;
-
-		case UI_GAME_OPTIONS_ABORT:
-			SpecialDialog = SDLG_ABORT;
-			break;
-
-		default:
-			break;
-	}
-
-	Keyboard->Clear();
-
-	if (choice == UI_GAME_OPTIONS_BRIEFING) {
+	if (screen.Choice == UIGameOptionsPresenterClass::CHOICE_BRIEFING) {
 		Restate_Mission(Scen);
 	}
 
 	IgnoreInput = Scen->IsInputLocked;
 
-	if (choice == UI_GAME_OPTIONS_LOAD) {
+	if (screen.Choice == UIGameOptionsPresenterClass::CHOICE_LOADED) {
 		if (MouseCursor->Is_Hidden() == false && Scen->IsInputLocked == 1) {
 			Hide_Mouse();
 		} else if (MouseCursor->Is_Hidden() == true && Scen->IsInputLocked == 0) {
@@ -93,15 +78,44 @@ void Game_Options_Dialog(void)
 }
 
 
-int Network_Quality_Text_ID(NetTiming::ConnectionQuality quality)
+/// <summary>
+/// Displays the in game options dialog.
+/// This routine is used by the special dialog handler when the player calls up the options
+/// screen. Which layout appears depends on the kind of game in progress. Game input stays
+/// locked out for as long as the screen is up, and if the player asked for the mission
+/// briefing it is restated on the way out.
+/// </summary>
+void Game_Options_Dialog(void)
 {
-	switch (quality) {
-		case NetTiming::ConnectionQuality::Fast: return(TXT_BEST_CONNECTION);
-		case NetTiming::ConnectionQuality::Normal: return(TXT_GOOD_CONNECTION);
-		case NetTiming::ConnectionQuality::Poor: return(TXT_POOR_CONNECTION);
-		case NetTiming::ConnectionQuality::Bad: return(TXT_WORST_CONNECTION);
+	UIGameOptionsPresenterClass screen;
+	screen.Refresh();
+
+	IgnoreInput = true;
+	Keyboard->Clear();
+
+	UI_Game_Options_Screen(screen);
+
+	Game_Options_Finish(screen);
+}
+
+
+// Maps the screen's choice onto the value the special dialog handler expects. A screen that
+// never opened answers zero, which is what the driver's own result was left at.
+static int Abort_Choice_Result(UIAbortPresenterClass const & screen)
+{
+	switch (screen.Choice) {
+		case UIAbortPresenterClass::CHOICE_QUIT:
+			return(IDOK);
+
+		case UIAbortPresenterClass::CHOICE_RESTART:
+			return(IDABORT);
+
+		case UIAbortPresenterClass::CHOICE_CANCEL:
+			return(IDCANCEL);
+
+		default:
+			return(0);
 	}
-	return(TXT_WORST_CONNECTION);
 }
 
 
@@ -111,8 +125,13 @@ int Network_Quality_Text_ID(NetTiming::ConnectionQuality quality)
 /// surrender the mission. It does not return until the player has settled on one of the
 /// choices offered.
 /// </summary>
-/// <returns>What the player chose.</returns>
-UIAbortChoice Abort_Dialog(void)
+/// <returns>Returns with IDOK to quit the mission, IDABORT to restart or surrender it, or
+/// IDCANCEL to carry on playing.</returns>
+int Abort_Dialog(void)
 {
-	return(UI_Abort_Dialog());
+	UIAbortPresenterClass screen;
+	screen.Refresh();
+	UI_Abort_Screen(screen);
+
+	return(Abort_Choice_Result(screen));
 }

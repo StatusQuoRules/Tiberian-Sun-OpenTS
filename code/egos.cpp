@@ -56,7 +56,7 @@
 #include "gscreen.h"
 #include "language/language.h"
 #include "misc.h"
-#include "ownrdraw.h"
+#include "drawhelp.h"
 #include "scheme.h"
 #include "theme.h"
 #include "utf8.h"
@@ -188,9 +188,9 @@ void EgoClass::Render(bool fresh)
 	if ((YPos < LogicalSurface->Get_Height() && YPos > LogicalSurface->Get_Height() - 52) || YPos >= -16 && YPos <= 32 || fresh) {
 		static HFONT font;
 		if (font == NULL) {
-			HDC dc = GetDC(NULL);
+			HDC dc = GetDC(MainWindow);
 			font = WS_Get_Font(dc, "Arial", 0, 16, 1);
-			ReleaseDC(NULL, dc);
+			ReleaseDC(MainWindow, dc);
 		}
 
 		Rect textrect(XPos, YPos, VideoModeWidth, 0);

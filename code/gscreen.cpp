@@ -55,23 +55,259 @@
 #include "_tooltip.h"
 #include "_xmouse.h"
 #include "bench.h"
+#include "cctooltip.h"
 #include "gadget.h"
 #include "goptions.h"
+#include "globals.h"
+#include "hostclock.h"
 #include "keyboard.h"
+#include "mainopt.h"
+#include "misc.h"
 #include "savestream.h"
 #include "session.h"
 #include "surface.h"
 #include "tactical.h"
-#include "uitooltip.h"
 #include "video.h"
 
 #include "bench.hh"
 
 #include <algorithm>
-
-void Multiplayer_Debug_Print(void);
+#include <cmath>
 
 GadgetClass * GScreenClass::Buttons = NULL;
+
+static double BattlefieldZoom = 1.0;
+static Point2D BattlefieldCropOrigin(0, 0);
+static Rect BattlefieldBaseMode(0, 0, 0, 0);
+static constexpr int MaxBattlefieldWideStep = 4;
+static constexpr int NoBattlefieldViewRequest = -1;
+static int BattlefieldWideStep = 0;
+static int PendingBattlefieldView = NoBattlefieldViewRequest;
+
+#if defined(__APPLE__) && !defined(OPENTS_IOS)
+extern "C" BOOL Win32Compat_Adaptive_Window_Enabled(void);
+extern "C" BOOL Win32Compat_Window_Point_Size(HWND window, int * width, int * height);
+
+static Rect BattlefieldOriginalMode(0, 0, 0, 0);
+static Point2D BattlefieldWindowSize(0, 0);
+static unsigned int BattlefieldWindowChanged = 0;
+#endif
+
+
+bool Battlefield_Wide_View_Is_Active(void)
+{
+	return BattlefieldBaseMode.Is_Valid() || BattlefieldWideStep > 0;
+}
+
+
+static bool Change_Battlefield_View_Size(int width, int height)
+{
+	Point2D const center = TacticalMap->DesiredTacticalCoord +
+		Point2D(TacticalRect.Width / 2, TacticalRect.Height / 2);
+	if (!Change_Display_Mode(width, height, false)) {
+		return false;
+	}
+	TacticalMap->Set_Tactical_Position(center -
+		Point2D(TacticalRect.Width / 2, TacticalRect.Height / 2));
+	return true;
+}
+
+
+void Restore_Battlefield_View(void)
+{
+	PendingBattlefieldView = NoBattlefieldViewRequest;
+#if defined(__APPLE__) && !defined(OPENTS_IOS)
+	BattlefieldWindowSize = Point2D(0, 0);
+	if (BattlefieldOriginalMode.Is_Valid()) {
+		if (TacticalMap && Change_Battlefield_View_Size(BattlefieldOriginalMode.Width, BattlefieldOriginalMode.Height)) {
+			BattlefieldOriginalMode = Rect(0, 0, 0, 0);
+			BattlefieldWideStep = 0;
+		}
+		return;
+	}
+#endif
+	if (TacticalMap && Battlefield_Wide_View_Is_Active() &&
+		Change_Battlefield_View_Size(BattlefieldBaseMode.Width, BattlefieldBaseMode.Height)) {
+		BattlefieldBaseMode = Rect(0, 0, 0, 0);
+		BattlefieldWideStep = 0;
+	}
+}
+
+
+#if defined(__APPLE__) && !defined(OPENTS_IOS)
+static bool Apply_Window_Battlefield_View(int step)
+{
+	if (!WindowedMode || Options.IntegerScaling || Debug_Map || Session.Play ||
+		(Session.Type != GAME_NORMAL && Session.Type != GAME_SKIRMISH)) {
+		if (BattlefieldOriginalMode.Is_Valid()) {
+			Restore_Battlefield_View();
+		}
+		return false;
+	}
+
+	// Return from the full-screen zoom path before adopting the window's dimensions.
+	if (BattlefieldBaseMode.Is_Valid()) {
+		Restore_Battlefield_View();
+	}
+	if (step != NoBattlefieldViewRequest) {
+		BattlefieldWideStep = step;
+	}
+
+	Point2D size(0, 0);
+	if (!Win32Compat_Window_Point_Size(MainWindow, &size.X, &size.Y) || size.X <= 0 || size.Y <= 0) {
+		return true;
+	}
+	unsigned int const now = Host_Milliseconds();
+	if (size != BattlefieldWindowSize) {
+		BattlefieldWindowSize = size;
+		BattlefieldWindowChanged = now;
+	}
+	if (now - BattlefieldWindowChanged < 180 || GetCapture() == MainWindow) {
+		return true;
+	}
+
+	Rect const original = BattlefieldOriginalMode.Is_Valid() ? BattlefieldOriginalMode : VisibleRect;
+	int const reference_width = Options.WindowWidth > 0 ? Options.WindowWidth : original.Width;
+	int const reference_height = Options.WindowHeight > 0 ? Options.WindowHeight : original.Height;
+	double const normal_scale = std::max(double(original.Width) / reference_width,
+		double(original.Height) / reference_height);
+	double const min_scale = std::max(640.0 / size.X, 400.0 / size.Y);
+	double const max_scale = std::min(3840.0 / size.X, 2160.0 / size.Y);
+	double const base_scale = std::min(max_scale, std::max(min_scale, normal_scale));
+	int const last_step = std::clamp(static_cast<int>(std::ceil((max_scale / base_scale - 1.0) * 4.0)),
+		0, MaxBattlefieldWideStep);
+	BattlefieldWideStep = std::min(BattlefieldWideStep, last_step);
+	double const scale = std::min(max_scale, base_scale * (1.0 + BattlefieldWideStep * 0.25));
+	int const width = std::max(640, static_cast<int>(std::lround(size.X * scale)) & ~1);
+	int const height = std::max(400, static_cast<int>(std::lround(size.Y * scale)) & ~1);
+	if ((width != VisibleRect.Width || height != VisibleRect.Height) && Change_Battlefield_View_Size(width, height)) {
+		BattlefieldOriginalMode = original;
+	}
+	return true;
+}
+#endif
+
+
+void Apply_Pending_Battlefield_View(void)
+{
+	int step = PendingBattlefieldView;
+	PendingBattlefieldView = NoBattlefieldViewRequest;
+	if (!GameInFocus || !ScenarioActive || !TacticalActive || SpecialDialog != SDLG_NONE || IgnoreInput || !TacticalMap) {
+		return;
+	}
+#if defined(__APPLE__) && !defined(OPENTS_IOS)
+	if (Win32Compat_Adaptive_Window_Enabled() && Apply_Window_Battlefield_View(step)) {
+		return;
+	}
+#endif
+	if (step == NoBattlefieldViewRequest) {
+		return;
+	}
+
+	if (step == 0) {
+		Restore_Battlefield_View();
+		return;
+	}
+
+	Rect const base = Battlefield_Wide_View_Is_Active() ? BattlefieldBaseMode : VisibleRect;
+	double const limit = std::max(1.0, std::min(3840.0 / base.Width, 2160.0 / base.Height));
+	step = std::min(step, static_cast<int>(std::ceil((limit - 1.0) * 4.0)));
+	double const scale = std::min(1.0 + step * 0.25, limit);
+	int const width = static_cast<int>(std::lround(base.Width * scale));
+	int const height = static_cast<int>(std::lround(base.Height * scale));
+	if (width == VisibleRect.Width && height == VisibleRect.Height) {
+		return;
+	}
+
+	if (Change_Battlefield_View_Size(width, height)) {
+		BattlefieldBaseMode = base;
+		BattlefieldWideStep = step;
+	}
+}
+
+
+static bool Can_Present_Battlefield_Zoom(void)
+{
+	return ScenarioActive && TacticalActive && !Debug_Map && TacticalMap &&
+		TacticalMap->ZoomFactor == 1.0 && TacticalRect.Is_Valid() && CompositeSurface &&
+		TacticalRect.Width == CompositeSurface->Get_Width() &&
+		TacticalRect.Y + TacticalRect.Height == CompositeSurface->Get_Height();
+}
+
+
+bool Battlefield_Zoom_Is_Active(void)
+{
+	return BattlefieldZoom > 1.0 && Can_Present_Battlefield_Zoom();
+}
+
+
+Rect Battlefield_Zoom_Crop(void)
+{
+	int const width = std::max(1, static_cast<int>(TacticalRect.Width / BattlefieldZoom));
+	int const height = std::max(1, static_cast<int>(TacticalRect.Height / BattlefieldZoom));
+	return Rect(std::clamp(BattlefieldCropOrigin.X, 0, TacticalRect.Width - width),
+		std::clamp(BattlefieldCropOrigin.Y, 0, TacticalRect.Height - height), width, height);
+}
+
+
+Point2D Battlefield_View_To_Map(Point2D const & point)
+{
+	if (!Battlefield_Zoom_Is_Active()) {
+		return point;
+	}
+
+	Rect const crop = Battlefield_Zoom_Crop();
+	int const x = std::clamp(point.X, 0, TacticalRect.Width - 1);
+	int const y = std::clamp(point.Y, 0, TacticalRect.Height - 1);
+	return Point2D(crop.X + x * crop.Width / TacticalRect.Width,
+		crop.Y + y * crop.Height / TacticalRect.Height);
+}
+
+
+void Reset_Battlefield_Zoom(void)
+{
+	BattlefieldZoom = 1.0;
+	BattlefieldCropOrigin = Point2D(0, 0);
+}
+
+
+bool Change_Battlefield_Zoom(Point2D const & cursor, double wheel_steps, bool reset)
+{
+	if (!Can_Present_Battlefield_Zoom() || !GameActive || IgnoreInput ||
+		SpecialDialog != SDLG_NONE || !GameInFocus || !TacticalRect.Is_Point_Within(cursor)) {
+		return false;
+	}
+
+	if (GetCapture() != MainWindow) {
+		int const wide_step = PendingBattlefieldView == NoBattlefieldViewRequest ?
+			BattlefieldWideStep : PendingBattlefieldView;
+		if (wide_step > 0 || Battlefield_Wide_View_Is_Active()) {
+			PendingBattlefieldView = reset ? 0 :
+				std::clamp(wide_step + (wheel_steps < 0.0 ? 1 : -1), 0, MaxBattlefieldWideStep);
+			return true;
+		}
+		if (!reset && BattlefieldZoom == 1.0 && wheel_steps < 0.0 && !Session.Play &&
+			(Session.Type == GAME_NORMAL || Session.Type == GAME_SKIRMISH)) {
+			PendingBattlefieldView = 1;
+			return true;
+		}
+		Point2D const anchor = cursor - TacticalRect.Top_Left();
+		Point2D const map_point = Battlefield_View_To_Map(anchor);
+		if (reset) {
+			Reset_Battlefield_Zoom();
+		} else {
+			BattlefieldZoom = std::clamp(BattlefieldZoom * std::pow(1.1, wheel_steps), 1.0, 2.0);
+			Rect const crop = Battlefield_Zoom_Crop();
+			BattlefieldCropOrigin = Point2D(
+				std::clamp(map_point.X - anchor.X * crop.Width / TacticalRect.Width, 0, TacticalRect.Width - crop.Width),
+				std::clamp(map_point.Y - anchor.Y * crop.Height / TacticalRect.Height, 0, TacticalRect.Height - crop.Height));
+		}
+		TacticalMap->Set_Tactical_Position(TacticalMap->DesiredTacticalCoord);
+		Map.Flag_To_Redraw();
+	}
+	return true;
+}
+
 
 
 /***********************************************************************************************
@@ -187,6 +423,7 @@ void GScreenClass::Init(TheaterType theater)
  *=============================================================================================*/
 void GScreenClass::Init_Clear(void)
 {
+	Reset_Battlefield_Zoom();
 	DrawFlags = GS_REDRAW_ALL;
 }
 
@@ -415,9 +652,6 @@ void GScreenClass::Render(void)
 	**	This way, they'll Blit along with the rest of the map.
 	*/
 	Session.Messages.Draw();
-	if (Session.ShowInternetDebug) {
-		Multiplayer_Debug_Print();
-	}
 
 	if (ToolTips != NULL) {
 		ToolTips->Draw_Current();
@@ -466,6 +700,23 @@ void GScreenClass::Blit_Display(void)
 /// <param name="rect">The portion of the surface to present, or NULL for all of it.</param>
 void Update_Visible_Surface(Surface *surface, Rect *rect)
 {
+	if (rect == NULL && surface == CompositeSurface && Battlefield_Zoom_Is_Active()) {
+		Rect const crop = Battlefield_Zoom_Crop() + Point2D(0, TacticalRect.Y);
+		Rect const top_bar(0, 0, TacticalRect.Width, TacticalRect.Y);
+		VisibleSurface->Blit_From(top_bar + Point2D(TacticalRect.X, 0), *surface, top_bar);
+		Rect const shaken_map(Map.ScreenX, Map.ScreenY, TacticalRect.Width, TacticalRect.Height);
+		if (Map.ScreenX || Map.ScreenY) {
+			VisibleSurface->Fill_Rect(TacticalRect, 0);
+		}
+		if (VisibleSurface->Blit_From(TacticalRect, shaken_map, *surface, surface->Get_Rect(), crop)) {
+			if (ToolTips != NULL) {
+				ToolTips->Draw_Zoomed_Tactical();
+			}
+			Video_Present_If_Dirty();
+			return;
+		}
+	}
+
 	Rect fill_rect;
 
 	if (rect == NULL) {

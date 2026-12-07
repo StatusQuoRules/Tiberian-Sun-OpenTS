@@ -22,6 +22,8 @@
 #include "isotype.hh"
 #include "land.hh"
 
+#include <cstddef>
+#include <cstdint>
 #include <string>
 
 class LightConvertClass;
@@ -79,10 +81,8 @@ struct IsoTileRecord
 	 */
 	unsigned int IsRandomized:1;
 
-	/*
-	 * The tile file gives these flags a four byte field of their own, so the padding holds
-	 * the members below at the offsets the file puts them at.
-	 */
+	// The flag bits fill a whole 32-bit word on disk. Without this padding a compiler that
+	// packs a following byte into the same word reads the rest of the record four bytes early.
 	unsigned int :29;
 
 	/*
@@ -112,6 +112,10 @@ struct IsoTileRecord
 };
 static_assert(sizeof(IsoTileRecord) == 52, "a TMP tile record is 52 bytes on disk");
 #pragma pack()
+
+static_assert(offsetof(IsoTileRecord, ExtraZOffset) == 16, "Isometric tile record layout changed");
+static_assert(offsetof(IsoTileRecord, Height) == 40, "Isometric tile record layout changed");
+static_assert(offsetof(IsoTileRecord, LowColor) == 43, "Isometric tile record layout changed");
 
 #pragma pack(4)
 class IsoTileSet
@@ -182,6 +186,7 @@ class IsoTileSet
 	private:
 		IsoTileRecord const * Record_At(int index) const
 		{
+			static_assert(offsetof(IsoTileSet, TileOffsets) == 16, "Isometric tile set header layout changed");
 			if (TileOffsets[index] == 0) {
 				return(NULL);
 			}

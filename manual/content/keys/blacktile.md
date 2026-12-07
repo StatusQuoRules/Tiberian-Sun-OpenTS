@@ -1,6 +1,6 @@
 ---
 key: BlackTile
-summary: Tile-set number whose first tile the engine looks up and never uses.
+summary: Tile-set number that resolves to a tile index nothing reads.
 no_effect: true
 when_omitted:
   kind: value
@@ -8,4 +8,4 @@ when_omitted:
   note: No tile set is selected, so the role stays unresolved.
 ---
 
-The engine looks up the named set's first tile, as it does for every other role in the [theater control file](/formats/theater-control/), and never uses it.
+The role resolves like every other in the [theater control file](/formats/theater-control/) — the named set's first tile is recorded when the numbered sections are read — and no part of the engine consults the result afterwards.

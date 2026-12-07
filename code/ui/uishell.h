@@ -7,153 +7,43 @@
  * See LICENSE.md for applicable additional terms and warranty disclaimers.
  ******************************************************************************/
 
+// The UI shell's interface to the rest of the engine. No RmlUi, ImGui or bgfx type
+// appears here, the way no bgfx type appears in bgfxbackend.h, so the engine reaches the
+// shell without carrying any of those libraries' headers or build settings.
+//
+// docs/UI_DESIGN.md owns the architecture this belongs to.
+
 #pragma once
 
-#include "ui/uiinput.h"
-#include "ui/uiscreen.h"
-
-#include <array>
-#include <functional>
-#include <memory>
-#include <optional>
-#include <vector>
-
-namespace Rml
-{
-	class Context;
-	class FileInterface;
-}
-
-class UIFontRegistryClass;
-class UIRmlRenderClass;
-class UIRmlSystemClass;
-class UIViewClass;
-class UIShellHostClass;
-struct WindowEvent;
-
-using UIServiceCallback = std::function<bool(void)>;
+#include <windows.h>
 
 
-class UIShellClass
-{
-	public:
-		UIShellClass(UIShellHostClass & host, std::unique_ptr<UIRmlSystemClass> system, std::unique_ptr<Rml::FileInterface> file, std::unique_ptr<UIRmlRenderClass> render);
-		~UIShellClass(void);
+// Starts and stops the shell. The renderer must already be running, and the shell is torn
+// down before it stops.
+bool UI_Init(void);
+void UI_Shutdown(void);
 
-		UIShellClass(UIShellClass const &) = delete;
-		UIShellClass & operator=(UIShellClass const &) = delete;
+// Called after the frame's size or the drawable area's size changed, so the context, the
+// coordinate mapping and the clipping move together with the frame.
+void UI_On_Resize(void);
 
-		bool Init(void);
-		void Shutdown(void);
+// Advances animation and layout for documents that are not being run by a modal loop.
+void UI_Tick(void);
 
-		bool Screen_Shown(void) const;
-		void Serve_Shown_Screen(void);
-		UIResult Run_Modal(UIViewClass & view, UIServiceCallback const & service, bool hideparent = false);
-		UIServiceCallback const * Running_Service(void) const;
-		bool Show_Modeless(UIViewClass & view, bool reveal = false);
-		bool Owns_Pointer(void) const;
-		void Hide_Modeless(UIViewClass & view);
-		void Refresh(void);
+// Draws the overlays between the frame and the flip. Only video.cpp calls this.
+void UI_Render_Overlay(void);
 
-		UIClockClass & Clock(void);
-		void Play_Click(void);
+// Offers a window message to the toolkits before the game sees it. A true return means the
+// message was consumed and the window procedure returns without handling it.
+bool UI_Handle_Window_Message(HWND window, UINT message, WPARAM wparam, LPARAM lparam);
 
-		void On_Video_Change(void);
-		void On_Archives_Change(int side);
-		std::string Side_Sheet(void) const;
-		void Tick(void);
-		void Render_Overlay(void);
+// Does anything the shell draws need putting on screen again? True keeps a present
+// happening when the game's own frame has not changed.
+bool UI_Overlay_Is_Dirty(void);
+void UI_Set_Drawable_Overlay(bool enabled);
 
-		bool Handle_Window_Event(WindowEvent const & event);
-		bool Handle_Set_Cursor(void);
+// Is an overlay document on screen? The coexistence rule in docs/UI_DESIGN.md forbids
+// showing a legacy dialog while one is.
 
-		Rml::Context * Rml_Context(void) const { return(Context); }
-		UIViewClass * Modal(void) const;
-		int Modal_Depth(void) const;
-		bool Is_Modeless_Shown(UIViewClass const & view) const;
-		bool Revealing_Shown(void) const { return(Revealing); }
-		UIInputStateClass const & Input_State(void) const { return(Input); }
-
-	private:
-		struct DeferredWorkType
-		{
-			bool ToggleDev = false;
-			bool Resize = false;
-			bool DropFiles = false;
-			bool DropPresses = false;
-			bool Leave = false;
-			int DevFocus = -1;
-		};
-
-		void Log(char const * format, ...);
-		void Report_Open_Error(UIViewClass const & view, char const * reason);
-		bool Active(void) const;
-		bool Documents_Visible(void) const;
-		bool Text_Input_Focused(void) const;
-		void Apply_Dimensions(void);
-		void Drop_Cached_Files(void);
-		UIPointerPosition Pointer_Position(int x, int y) const;
-		std::array<bool, UIInputStateClass::BUTTON_COUNT> Physical_Buttons(void) const;
-		int Key_Modifiers(void) const;
-		void Quarantine_Held_Input(void);
-		void Reconcile_Held_Input(void);
-		void Drop_Presses(void);
-		void Release_UI_Capture(void);
-		bool Pointer_Owned(void) const;
-		void Apply_Cursor_Request(void);
-		void Restore_Cursor(void);
-		bool Prepare_View(UIViewClass & view);
-		void Uncover(UIViewClass * covered);
-		void Drain_Deferred(void);
-		bool Handle_Input_Event(WindowEvent const & event);
-		bool Handle_Mouse_Move(int x, int y, int modifiers);
-		bool Handle_Button_Down(int button, int x, int y, int modifiers);
-		bool Handle_Button_Up(int button, int x, int y, int modifiers);
-		bool Handle_Wheel(int x, int y, float delta, bool horizontal, int modifiers);
-		bool Handle_Key(bool down, int code, bool repeat, int modifiers);
-		bool Handle_Text(char32_t code);
-
-		UIShellHostClass & Host;
-		std::unique_ptr<UIRmlSystemClass> System;
-		std::unique_ptr<Rml::FileInterface> File;
-		std::unique_ptr<UIRmlRenderClass> Render;
-		std::unique_ptr<UIFontRegistryClass> Fonts;
-
-		Rml::Context * Context = nullptr;
-		bool Ready = false;
-		int Side = -1;
-
-		bool Advance_Reveal(UIViewClass & view, float full, int start, float & shown);
-		void Advance_Shown_Reveal(UIViewClass & view);
-
-		bool InContext = false;
-		bool InHook = false;
-		bool InTick = false;
-		DeferredWorkType Deferred;
-
-		UIInputStateClass Input;
-		bool TookCapture = false;
-		bool MouseInside = false;
-
-		std::optional<UICursor> AppliedCursor;
-
-		std::vector<UIViewClass *> Modals;
-		std::vector<UIServiceCallback const *> Services;
-		bool ModalClosing = false;
-		std::vector<UIViewClass *> Modeless;
-
-		float RevealShown = 0.0f;
-		int RevealStart = 0;
-		float RevealWidth = 0.0f;
-		bool Revealing = false;
-		int RevealPasses = 0;
-		// A screen beside the game slides in on its own, while the game keeps calling Tick.
-		UIViewClass * ModelessRevealing = nullptr;
-		float ModelessRevealShown = 0.0f;
-		int ModelessRevealStart = 0;
-		float ModelessRevealWidth = 0.0f;
-
-		bool DevWasActive = false;
-
-		int ArtMagnification = 1;
-};
+// Should a migrated screen use its RmlUi view rather than its legacy one? No screen has
+// migrated yet, so this answers false until one has.

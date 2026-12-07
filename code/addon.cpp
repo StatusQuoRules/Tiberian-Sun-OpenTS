@@ -15,9 +15,9 @@
 #include "ccfile.h"
 #include "data.h"
 #include "deploymentconfig.h"
+#include "init.h"
 #include "language/language.h"
-#include "ui/screens/menu/uimenu.h"
-#include "win.h"
+#include "ui/uigametype.h"
 
 int AvailableAddOns = 1 << ADDON_BASE_GAME;
 int ActiveAddOns = 1 << ADDON_BASE_GAME;
@@ -58,26 +58,18 @@ bool Select_Game_Type_Dialog(AddonType &type)
 	type = ADDON_BASE_GAME;
 
 	if (Addon_Installed(ADDON_ANY)) {
-		UIMenuState menu;
-		menu.Kind = UI_MENU_GAME_TYPE;
-		menu.Title = "Select Game Type";
-		menu.Wide = false;
-		menu.Items.push_back(UIMenuItemType{"Tiberian Sun (Original)", ADDON_BASE_GAME, true});
-		menu.Items.push_back(UIMenuItemType{"Firestorm", ADDON_FIRESTORM, true});
-		menu.Items.push_back(UIMenuItemType{"Main Menu", ADDON_ANY, true});
+		UIGameTypePresenterClass screen;
+		screen.Refresh();
 
-		int chosen = UI_Menu_Dialog(menu, ADDON_ANY);
-
-		ActiveAddOns = 1 << ADDON_BASE_GAME;
-		if (chosen == ADDON_FIRESTORM) {
-			Enable_Addon(ADDON_FIRESTORM);
-			type = ADDON_FIRESTORM;
-		} else if (chosen != ADDON_BASE_GAME) {
-			return(false);
+		if (UI_Game_Type_Screen(screen).Outcome == UIResult::OUTCOME_FAILED_TO_OPEN) {
+			Set_Required_Addon(type);
+			return(true);
 		}
 
-		Set_Required_Addon(type);
-		return(true);
+		int addon = ADDON_BASE_GAME;
+		bool const carry_on = screen.Apply(addon);
+		type = (AddonType)addon;
+		return(carry_on);
 	}
 
 	return(true);

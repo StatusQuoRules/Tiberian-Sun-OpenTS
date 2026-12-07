@@ -138,10 +138,11 @@ class DisplayClass: public MapClass
 		/*
 		**	Added functionality.
 		*/
-		void All_To_Look(bool units_only=false, bool=false, HouseClass const * house=NULL);
-		void Shroud_Cell(Cell const & cell, HouseClass * house);
+		void All_To_Look(bool units_only=false, bool=false);
+		void Constrained_Look(Coord const & coord, LEPTON distance);
+		void Shroud_Cell(Cell const & cell);
 		void Encroach_Shadow(void);
-		void Fog_Cell(Cell const & cell, HouseClass * house);
+		void Fog_Cell(Cell const & cell);
 		void Encroach_Fog(void);
 		void Center_Map(void);
 		virtual char const * Help_Text(int id);
@@ -171,8 +172,6 @@ class DisplayClass: public MapClass
 		Cell Calculated_Cell(SourceType dir, Cell const & waypoint=CELL_NONE, Cell const & cell=CELL_NONE, SpeedType loco=SPEED_FOOT, bool zonecheck=true, MZoneType mzone=MZONE_NORMAL) const;
 		bool Passes_Proximity_Check(ObjectTypeClass const * object, HousesType house, Cell const * list, Cell const & trycell) const;
 		bool Passes_Shroud_Check(ObjectTypeClass const * object, HousesType house, Cell const * list, Cell const & trycell) const;
-		static bool Is_Anchored_Placement(BuildingTypeClass const * building, HouseClass const * house, Cell const & trycell);
-		static bool Is_Unshrouded_Placement(BuildingTypeClass const * building, HouseClass const * house, Cell const & trycell);
 		ObjectClass * Cell_Object(Cell const & cell, Point2D const & point) const;
 		ObjectClass * Next_Object(ObjectClass * object) const;
 		ObjectClass * Prev_Object(ObjectClass * object) const;
@@ -298,8 +297,6 @@ class DisplayClass: public MapClass
 		static TacticalClass TacButton;
 
 	private:
-
-		bool Uncover_Cell(Cell const & cell, HouseClass * house, bool shroud, bool fog);
 
 		/*
 		**	This is a utility flag that is set during the icon draw process only if there

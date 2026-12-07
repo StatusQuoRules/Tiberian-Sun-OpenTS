@@ -82,10 +82,11 @@
 #include "session.h"
 #include "techno.h"
 #include "theme.h"
-#include "ui/screens/keyboard/uikeyboard.h"
 #include "vector.h"
 #include "video.h"
 #include "vox.h"
+#include "winstub.h"
+#include "ui/uikeyboard.h"
 
 #include "diff.hh"
 
@@ -117,19 +118,17 @@ OptionsClass::OptionsClass(void) :
 	SoundVolume(.7f),
 	VoiceVolume(1.0f),
 	ScoreVolume(.5f),
-	BitmapSystemFont(true),
 	AutoScroll(true),
 	IsScoreRepeat(false),
 	IsScoreShuffle(false),
 	IsSidebarOnRight(true),
 	SidebarCameoText(true),
+	ShowDamagedHealthBars(true),
 	SidebarSorting(true),
 	ActionLines(true),
 	ToolTips(true),
-	AltToRally(false),
-	SimulateWhileUnfocused(false),
 	TextBackgroundColor(12),
-	AutoSaveInterval(10800),
+	AutoSaveInterval(3600),
 	ScreenWidth(-1),
 	ScreenHeight(-1),
 	ScrollMethod(0),
@@ -140,10 +139,10 @@ OptionsClass::OptionsClass(void) :
 	WindowHeight(-1),
 	ScaleMode(VIDEO_SCALE_PIXELART),
 	IntegerScaling(false),
+	MaxFrameRate(0),
 	VSync(false),
 	Renderer(0),
 	CursorScale(0),
-	SystemCursor(false),
 	SoundLatency(9),
 	KeyForceMove1(KN_LALT),
 	KeyForceMove2(KN_LALT),
@@ -376,17 +375,24 @@ void OptionsClass::Load_Settings(void)
 	DebugString("Difficulty = %d\n", Difficulty);
 
 	ScrollMethod = ConfigINI.Get_Int("Options", "ScrollMethod", ScrollMethod);
+	// Methods 1 and 2 drag the pointer along with the map, so a host that cannot move a
+	// pointer scrolls nowhere. A file carried over from a machine that could would
+	// otherwise arrive setting one of them.
+	if (!Win_Pointer_Can_Warp()) {
+		ScrollMethod = 0;
+	}
 	DebugString("ScrollMethod = %d\n", ScrollMethod);
 
 	ScrollRate = ConfigINI.Get_Int("Options", "ScrollRate", ScrollRate);
 	DebugString("ScrollRate = %d\n", ScrollRate);
 
+	SimulateWhileUnfocused = ConfigINI.Get_Bool("Options", "SimulateWhileUnfocused", false);
+
+	AltToRally = ConfigINI.Get_Bool("Options", "AltToRally", true);
+	DebugString("AltToRally is %s\n", AltToRally ? "ON" : "OFF");
+
 	AutoScroll = ConfigINI.Get_Bool("Options", "AutoScroll", AutoScroll);
 	DebugString("AutoScroll is %s\n", AutoScroll == true ? "ON" : "OFF");
-
-
-	BitmapSystemFont = ConfigINI.Get_Bool("Options", "BitmapSystemFont", BitmapSystemFont);
-	DebugString("BitmapSystemFont is %s\n", BitmapSystemFont == true ? "ON" : "OFF");
 
 	DetailLevel = ConfigINI.Get_Int("Options", "DetailLevel", DetailLevel);
 	DetailLevel = std::min(DetailLevel, 2);
@@ -397,6 +403,7 @@ void OptionsClass::Load_Settings(void)
 	DebugString("SideBar on %s\n", IsSidebarOnRight == true ? "RIGHT" : "LEFT");
 
 	SidebarCameoText = ConfigINI.Get_Bool("Options", "SidebarCameoText", SidebarCameoText);
+	ShowDamagedHealthBars = ConfigINI.Get_Bool("Options", "ShowDamagedHealthBars", ShowDamagedHealthBars);
 	DebugString("Sidebar Text is %s\n", SidebarCameoText == true ? "ON" : "OFF");
 
 	SidebarSorting = ConfigINI.Get_Bool("Options", "SidebarSorting", SidebarSorting);
@@ -407,12 +414,6 @@ void OptionsClass::Load_Settings(void)
 
 	ToolTips = ConfigINI.Get_Bool("Options", "ToolTips", ToolTips);
 	DebugString("ToolTips are %s\n", ToolTips == true ? "ON" : "OFF");
-
-	AltToRally = ConfigINI.Get_Bool("Options", "AltToRally", AltToRally);
-	DebugString("AltToRally is %s\n", AltToRally == true ? "ON" : "OFF");
-
-	SimulateWhileUnfocused = ConfigINI.Get_Bool("Options", "SimulateWhileUnfocused", SimulateWhileUnfocused);
-	DebugString("SimulateWhileUnfocused is %s\n", SimulateWhileUnfocused == true ? "ON" : "OFF");
 
 	TextBackgroundColor = ConfigINI.Get_Int("Options", "TextBackgroundColor", TextBackgroundColor);
 	DebugString("TextBackgroundColor = %d\n", TextBackgroundColor);
@@ -428,6 +429,7 @@ void OptionsClass::Load_Settings(void)
 	DebugString("StretchMovies is %s\n", StretchMovies == true ? "ON" : "OFF");
 
 	IntegerScaling = ConfigINI.Get_Bool("Video", "IntegerScaling", IntegerScaling);
+	MaxFrameRate = ConfigINI.Get_Int("Video", "MaxFrameRate", MaxFrameRate);
 
 	char scalename[32];
 	ConfigINI.Get_String("Video", "ScaleMode", (char *)Scale_Mode_Name(ScaleMode), scalename, sizeof(scalename));
@@ -435,7 +437,6 @@ void OptionsClass::Load_Settings(void)
 	DebugString("ScaleMode is %d, IntegerScaling is %s\n", ScaleMode, IntegerScaling == true ? "ON" : "OFF");
 
 	CursorScale = ConfigINI.Get_Int("Video", "CursorScale", CursorScale);
-	SystemCursor = ConfigINI.Get_Bool("Video", "SystemCursor", SystemCursor);
 
 	Set_Sound_Volume(ConfigINI.Get_Float("Audio", "SoundVolume", SoundVolume), false);
 	Set_Voice_Volume(ConfigINI.Get_Float("Audio", "VoiceVolume", VoiceVolume), false);
@@ -473,8 +474,6 @@ void OptionsClass::Load_Settings(void)
  *=============================================================================================*/
 void OptionsClass::Save_Settings (void)
 {
-	CCFileClass file(DeploymentConfig.SettingsFile.c_str());
-
 	DebugString("Saving game settings\n");
 
 	/*
@@ -485,14 +484,14 @@ void OptionsClass::Save_Settings (void)
 	ConfigINI.Put_Int("Options", "ScrollMethod", ScrollMethod);
 	ConfigINI.Put_Int("Options", "ScrollRate", ScrollRate);
 	ConfigINI.Put_Bool("Options", "AutoScroll", AutoScroll);
-	ConfigINI.Put_Bool("Options", "BitmapSystemFont", BitmapSystemFont);
+	ConfigINI.Put_Bool("Options", "AltToRally", AltToRally);
+	ConfigINI.Put_Bool("Options", "SimulateWhileUnfocused", SimulateWhileUnfocused);
 	ConfigINI.Put_Int("Options", "DetailLevel", DetailLevel);
 	ConfigINI.Put_Bool("Options", "SidebarCameoText", SidebarCameoText);
+	ConfigINI.Put_Bool("Options", "ShowDamagedHealthBars", ShowDamagedHealthBars);
 	ConfigINI.Put_Bool("Options", "SidebarSorting", SidebarSorting);
 	ConfigINI.Put_Bool("Options", "UnitActionLines", ActionLines);
 	ConfigINI.Put_Bool("Options", "ToolTips", ToolTips);
-	ConfigINI.Put_Bool("Options", "AltToRally", AltToRally);
-	ConfigINI.Put_Bool("Options", "SimulateWhileUnfocused", SimulateWhileUnfocused);
 	ConfigINI.Put_Int("Options", "TextBackgroundColor", TextBackgroundColor);
 	ConfigINI.Put_Int("Options", "AutoSaveInterval", AutoSaveInterval);
 	ConfigINI.Put_Int("Video", "ScreenWidth", ScreenWidth);
@@ -503,10 +502,10 @@ void OptionsClass::Save_Settings (void)
 	ConfigINI.Put_Int("Video", "WindowHeight", WindowHeight);
 	ConfigINI.Put_String("Video", "ScaleMode", (char *)Scale_Mode_Name(ScaleMode));
 	ConfigINI.Put_Bool("Video", "IntegerScaling", IntegerScaling);
+	ConfigINI.Put_Int("Video", "MaxFrameRate", MaxFrameRate);
 	ConfigINI.Put_Bool("Video", "VSync", VSync);
 	ConfigINI.Put_Int("Video", "Renderer", Renderer);
 	ConfigINI.Put_Int("Video", "CursorScale", CursorScale);
-	ConfigINI.Put_Bool("Video", "SystemCursor", SystemCursor);
 	ConfigINI.Put_Float("Audio", "SoundVolume", SoundVolume);
 	ConfigINI.Put_Float("Audio", "VoiceVolume", VoiceVolume);
 	ConfigINI.Put_Float("Audio", "ScoreVolume", ScoreVolume);
@@ -514,9 +513,13 @@ void OptionsClass::Save_Settings (void)
 	ConfigINI.Put_Bool("Audio", "IsScoreShuffle", IsScoreShuffle);
 	ConfigINI.Put_Int("Audio", "SoundLatency", SoundLatency);
 
-	/*
-	**	Write the INI data out to a file.
-	*/
+	Save_Config_INI();
+}
+
+
+void Save_Config_INI(void)
+{
+	CDFileClass file(DeploymentConfig.SettingsFile.c_str());
 	ConfigINI.Save(file, false);
 }
 
@@ -612,11 +615,16 @@ int OptionsClass::Normalize_Volume(int volume) const
 /// <summary>
 /// Displays the keyboard configuration dialog.
 /// This routine brings up the hotkey assignment screen and does not return until the player
-/// dismisses it.
+/// dismisses it. The title screen is kept refreshed while the screen is up outside of a
+/// game.
 /// </summary>
-void OptionsClass::Hotkey_Dialog(void)
+bool OptionsClass::Hotkey_Dialog(void)
 {
-	UI_Keyboard_Dialog();
+	UIKeyboardPresenterClass screen;
+	screen.Refresh();
+	UI_Keyboard_Screen(screen);
+
+	return(true);
 }
 
 

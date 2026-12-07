@@ -162,8 +162,10 @@ class TeamTypeClass : public AbstractTypeClass
 		 */
 		bool IsRecruiter;
 
-		// Teams check IsAutocreateRecruitable when true, or IsTeamRecruitable when false;
-		// AI-trigger selection sets this shared flag to true before creating teams.
+		/*
+		**	Is this team type allowed to be created automatically by the computer
+		**	when the appropriate trigger indicates?
+		*/
 		bool IsAutocreate;
 
 		/*
@@ -296,7 +298,10 @@ class TeamTypeClass : public AbstractTypeClass
 		 */
 		bool TransportsReturnOnUnload;
 
-		// Joining objects copy this value into IsAutocreateRecruitable; leaving does not reset it.
+		/*
+		 * If the members of this team may be poached by autocreate teams forming later, then
+		 * this flag will be true. It is stamped onto each object as it joins the team.
+		 */
 		bool AreTeamMembersRecruitable;
 
 		/*

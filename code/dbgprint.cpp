@@ -15,6 +15,8 @@
 
 #include "dbgprint.h"
 
+#include "winstub.h"
+
 #include "opents_build.h"
 #include "win.h"
 
@@ -27,7 +29,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <string>
 
 #define CONSOLE_WINDOW_NAME		"Debug Console"
 
@@ -44,7 +45,6 @@ static constexpr unsigned DEBUG_LOG_MAX_AGE_DAYS = 14;
 static constexpr unsigned __int64 DEBUG_LOG_MAX_BYTES = 64ui64 * 1024ui64 * 1024ui64;
 static constexpr unsigned __int64 DEBUG_LOG_NOTICE_RESERVE = sizeof(DebugTruncationNotice) - 1;
 static constexpr unsigned __int64 DEBUG_LOG_BUDGET = DEBUG_LOG_MAX_BYTES - DEBUG_LOG_NOTICE_RESERVE;
-static constexpr size_t DEBUG_CONSOLE_REPLAY_MAX = 64 * 1024;
 
 static SRWLOCK DebugLock = SRWLOCK_INIT;
 static DWORD DebugLockOwner = 0;
@@ -56,10 +56,6 @@ static HANDLE DebugConsole = INVALID_HANDLE_VALUE;
 static char DebugDirectory[MAX_PATH];
 static char DebugFileName[MAX_PATH];
 static unsigned __int64 DebugBytesWritten = 0;
-
-// Text logged before the console opens, written to it when it does. Past the limit, the rest
-// of that text is in the log file only.
-static std::string ConsoleReplay;
 
 /// <summary>
 /// Reports whether the command line asks for the debug console. The game's own parser runs
@@ -228,12 +224,6 @@ static void Init_Console_Locked(void)
 	}
 
 	ConsoleActive = true;
-
-	if (DebugConsole != INVALID_HANDLE_VALUE && !ConsoleReplay.empty()) {
-		DWORD actual;
-		WriteConsole(DebugConsole, ConsoleReplay.data(), (DWORD)ConsoleReplay.size(), &actual, NULL);
-	}
-	std::string().swap(ConsoleReplay);
 }
 
 
@@ -241,9 +231,9 @@ static void Write_Banner_Locked(SYSTEMTIME const & started);
 
 
 /// <summary>
-/// Prepares the log directory and this run's log file, then opens the console if the command
-/// line asks for it. The caller holds the logging lock. A log that cannot be opened leaves the
-/// debugger and console sinks working.
+/// Prepares the log directory and this run's log file, then opens the console if this build
+/// or the command line asks for it. The caller holds the logging lock. A log that cannot be
+/// opened leaves the debugger and console sinks working.
 /// </summary>
 static void Init_Locked(void)
 {
@@ -256,8 +246,13 @@ static void Init_Locked(void)
 	char drive[_MAX_DRIVE];
 	char dir[_MAX_DIR];
 
-	// The log belongs beside the executable, which is not yet the current directory.
-	if (GetModuleFileName(GetModuleHandle(NULL), path_to_exe, sizeof(path_to_exe)) != 0) {
+	// The log belongs beside the executable, which is not yet the current directory. A host
+	// that will not be written to there names somewhere else instead.
+	char hostdirectory[MAX_PATH];
+
+	if (Win_Log_Directory(hostdirectory, sizeof(hostdirectory))) {
+		snprintf(DebugDirectory, sizeof(DebugDirectory), "%s/Debug", hostdirectory);
+	} else if (GetModuleFileName(GetModuleHandle(NULL), path_to_exe, sizeof(path_to_exe)) != 0) {
 		_splitpath(path_to_exe, drive, dir, NULL, NULL);
 		snprintf(DebugDirectory, sizeof(DebugDirectory), "%s%sDebug", drive, dir);
 	}
@@ -274,13 +269,13 @@ static void Init_Locked(void)
 
 		Delete_Files_Older_Than(DebugDirectory, "DEBUG_*.LOG", DEBUG_LOG_MAX_AGE_DAYS);
 
-		snprintf(DebugFileName, sizeof(DebugFileName), "%s\\DEBUG_%s.LOG", DebugDirectory, timestamp);
+		snprintf(DebugFileName, sizeof(DebugFileName), "%s/DEBUG_%s.LOG", DebugDirectory, timestamp);
 		DebugFile = CreateFile(DebugFileName, GENERIC_WRITE, FILE_SHARE_READ, NULL,
 										CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
 
 		// A second process started in the same second must not disturb the first one's log.
 		if (DebugFile == INVALID_HANDLE_VALUE) {
-			snprintf(DebugFileName, sizeof(DebugFileName), "%s\\DEBUG_%s_%lu.LOG",
+			snprintf(DebugFileName, sizeof(DebugFileName), "%s/DEBUG_%s_%lu.LOG",
 						DebugDirectory, timestamp, GetCurrentProcessId());
 			DebugFile = CreateFile(DebugFileName, GENERIC_WRITE, FILE_SHARE_READ, NULL,
 											CREATE_NEW, FILE_ATTRIBUTE_NORMAL, NULL);
@@ -291,9 +286,13 @@ static void Init_Locked(void)
 		}
 	}
 
+#ifdef _DEBUG
+	Init_Console_Locked();
+#else
 	if (Command_Line_Requests_Console()) {
 		Init_Console_Locked();
 	}
+#endif
 
 	// Last, so that the banner heads the log and also reaches a console that has just opened.
 	Write_Banner_Locked(now);
@@ -326,12 +325,8 @@ static void Write_Text_Locked(char const * text, size_t length)
 		OutputDebugString(text);
 	}
 
-	if (ConsoleActive) {
-		if (DebugConsole != INVALID_HANDLE_VALUE) {
-			WriteConsole(DebugConsole, text, (DWORD)length, &actual, NULL);
-		}
-	} else if (ConsoleReplay.size() + length <= DEBUG_CONSOLE_REPLAY_MAX) {
-		ConsoleReplay.append(text, length);
+	if (ConsoleActive && DebugConsole != INVALID_HANDLE_VALUE) {
+		WriteConsole(DebugConsole, text, (DWORD)length, &actual, NULL);
 	}
 }
 
@@ -510,8 +505,9 @@ static void Init_Once(bool with_console)
 
 
 /// <summary>
-/// Prepares the debug log and, when the command line asks for it, the debug console. Logging
-/// works without this call, but calling it early fixes the log's timestamp at process start.
+/// Prepares the debug log and, when the build or the command line asks for it, the debug
+/// console. Logging works without this call, but calling it early fixes the log's timestamp
+/// at process start and puts the console up before the first message.
 /// </summary>
 void Debug_Init(void)
 {
@@ -520,7 +516,7 @@ void Debug_Init(void)
 
 
 /// <summary>
-/// Opens the debug console if it is not open already, starting it with the text logged so far.
+/// Opens the debug console if it is not open already.
 /// </summary>
 void Debug_Init_Console(void)
 {

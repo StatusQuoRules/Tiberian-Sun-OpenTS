@@ -15,73 +15,112 @@
 #include "_mixfile.h"
 #include "_rect.h"
 #include "_surface.h"
-#include "audio/audioengine.h"
 #include "convert.h"
 #include "data.h"
 #include "dbgprint.h"
+#include "audio/audioengine.h"
 #include "dsurface.h"
 #include "gamedlg.h"
 #include "globals.h"
 #include "init.h"
 #include "language/language.h"
 #include "misc.h"
+#include "video.h"
 #include "mixfile.h"
 #include "msgbox.h"
 #include "newmenu.h"
-#include "sdl/sdlwindow.h"
 #include "sidebar.h"
 #include "sounddlg.h"
 #include "stimer.h"
 #include "surface.h"
-#include "ui/screens/display/uidisplay.h"
-#include "ui/screens/mainopt/uimainopt.h"
-#include "video.h"
+#include "winstub.h"
+#include "wwmouse.h"
+#include "ui/uidisplayconfirm.h"
+#include "ui/uidisplayoptions.h"
+#include "ui/uimainoptions.h"
 
 #include "color.hh"
 
-#include <optional>
 
-
-bool Change_Display_Mode(int width, int height);
+bool Change_Display_Mode(int width, int height, bool resize_window);
 bool Test_Display_Mode_Dialog(int width, int height);
-static void Display_Options_Dialog(void);
 
 
 /// <summary>
 /// Brings up the main options dialog.
-/// Opens the sound, display, keyboard and game settings screens on request until the player
-/// backs out. A resolution change is offered as a trial first, and the settings are written
-/// out when the player leaves.
+/// This routine drives the options menu, dispatching to the sound, display, network,
+/// keyboard and game settings dialogs until the player backs out. A resolution change is
+/// offered as a trial first, and the settings are written out when the player leaves.
 /// </summary>
 /// <remarks>Game logic is suspended for the duration of this routine.</remarks>
 void Main_Options_Dialog(void)
 {
-	bool old_game_active = GameActive;
-	GameActive = false;
+	UIMainOptionsPresenterClass screen;
+	screen.Begin();
+	screen.Refresh();
 
 	while (true) {
-		switch (UI_Main_Options_Dialog()) {
-			case UI_MAIN_OPTIONS_SOUND:
-				SoundControlsClass().Dialog();
-				break;
+		// The screen is opened again on each pass round the family, so what the last close
+		// left behind is cleared first.
+		screen.Result.reset();
+		screen.IsClosing = false;
+		screen.Choice = UIMainOptionsPresenterClass::CHOICE_NONE;
 
-			case UI_MAIN_OPTIONS_DISPLAY:
-				Display_Options_Dialog();
-				break;
-
-			case UI_MAIN_OPTIONS_KEYBOARD:
-				Options.Hotkey_Dialog();
-				break;
-
-			case UI_MAIN_OPTIONS_SETTINGS:
-				GameControlsClass().Dialog();
-				break;
-
-			default:
-				Options.Save_Settings();
-				GameActive = old_game_active;
-				return;
+		if (UI_Main_Options_Screen(screen).Outcome == UIResult::OUTCOME_FAILED_TO_OPEN) {
+			break;
 		}
+
+		if (screen.Exits()) {
+			break;
+		}
+
+		// The sub-screen runs with this one gone, which is the coexistence rule the driver
+		// already kept.
+		screen.Run_Pending();
+	}
+
+	screen.End();
+}
+
+
+/// <summary>
+/// Brings up the display options and offers a chosen resolution as a trial.
+/// A mode the player refuses, or does not answer for, brings the screen straight back up
+/// with the old resolution in force; anything else leaves.
+/// </summary>
+void Display_Options_Dialog(void)
+{
+	while (true) {
+		UIDisplayOptionsPresenterClass screen;
+		screen.Refresh();
+
+		if (UI_Display_Options_Screen(screen).Outcome == UIResult::OUTCOME_FAILED_TO_OPEN) {
+			break;
+		}
+
+		if (screen.Choice != UIDisplayOptionsPresenterClass::CHOICE_ACCEPT) {
+			break;
+		}
+
+		// The window mode is not staged and is not offered as a trial: the player can see
+		// at once whether the screen is covered, and the frame is unchanged either way.
+		if (screen.Fullscreen != Options.Fullscreen) {
+			Options.Fullscreen = screen.Fullscreen;
+			Set_Window_Fullscreen(Options.Fullscreen);
+		}
+
+		if (!screen.Wants_Mode_Change()) {
+			break;
+		}
+
+		if (WWMessageBox().Process(TXT_ABOUT_TO_TRY_MODE, TXT_OK, TXT_CANCEL) == 0) {
+			if (!Test_Display_Mode_Dialog(screen.StagedWidth, screen.StagedHeight)) {
+				continue;
+			}
+			screen.Commit();
+		}
+
+		break;
 	}
 }
 
@@ -94,7 +133,7 @@ void Main_Options_Dialog(void)
 /// <param name="width">The width to render at.</param>
 /// <param name="height">The height to render at.</param>
 /// <returns>bool; Was the mode changed? If not, nothing has been disturbed.</returns>
-bool Change_Display_Mode(int width, int height)
+bool Change_Display_Mode(int width, int height, bool resize_window)
 {
 	DebugString("About to set video mode\n");
 
@@ -150,9 +189,37 @@ bool Change_Display_Mode(int width, int height)
 	 * sized themselves, and a window covering the screen, both stay as they are and the
 	 * frame is scaled into them instead.
 	 */
-	if (WindowedMode && Options.WindowWidth <= 0 && Options.WindowHeight <= 0) {
-		// The window grows about its middle, so the picture stays where the player was looking.
-		Main_Window_Resize(width, height);
+	if (resize_window && WindowedMode && Options.WindowWidth <= 0 && Options.WindowHeight <= 0) {
+		RECT windowrect;
+		SetRect(&windowrect, 0, 0, width, height);
+		AdjustWindowRectEx(&windowrect, GetWindowLong(MainWindow, GWL_STYLE), FALSE, GetWindowLong(MainWindow, GWL_EXSTYLE));
+
+		int newwidth = windowrect.right - windowrect.left;
+		int newheight = windowrect.bottom - windowrect.top;
+
+		/*
+		 * The window grows about its middle rather than its corner, so the picture stays
+		 * where the player was looking.
+		 */
+		RECT current;
+		GetWindowRect(MainWindow, &current);
+		int x = current.left + (((current.right - current.left) - newwidth) / 2);
+		int y = current.top + (((current.bottom - current.top) - newheight) / 2);
+
+		/*
+		 * Growing about the middle can push the window past the edges of the screen, and a
+		 * title bar above the top of it cannot be grabbed to bring the window back.
+		 */
+		MONITORINFO monitor;
+		monitor.cbSize = sizeof(monitor);
+		if (GetMonitorInfo(MonitorFromWindow(MainWindow, MONITOR_DEFAULTTONEAREST), &monitor)) {
+			if (x + newwidth > monitor.rcWork.right) x = monitor.rcWork.right - newwidth;
+			if (y + newheight > monitor.rcWork.bottom) y = monitor.rcWork.bottom - newheight;
+			if (x < monitor.rcWork.left) x = monitor.rcWork.left;
+			if (y < monitor.rcWork.top) y = monitor.rcWork.top;
+		}
+
+		SetWindowPos(MainWindow, NULL, x, y, newwidth, newheight, SWP_NOZORDER);
 	}
 
 	Rect temp = VisibleRect;
@@ -163,6 +230,10 @@ bool Change_Display_Mode(int width, int height)
 
 	Allocate_Surfaces(VisibleRect, Rect(0, 0, temp.Width, VisibleRect.Height), Rect(0, 0, temp.Width, VisibleRect.Height), Rect(0, 0, SidebarClass::SIDE_WIDTH, VisibleRect.Height));
 	LogicalSurface = HiddenSurface;
+
+	if (MouseCursor != NULL) {
+		((WWMouseClass*)MouseCursor)->Calc_Confining_Rect();
+	}
 
 	Map.Set_View_Dimensions(temp);
 
@@ -184,6 +255,22 @@ bool Change_Display_Mode(int width, int height)
 }
 
 
+// Leaves the tried mode in place or puts the old one back, whichever view answered.
+static bool Keep_Or_Reset_Display_Mode(int width, int height, bool accepted)
+{
+	if (!accepted) {
+		DebugString("Resetting display mode @ %dx%d\n", Options.ScreenWidth, Options.ScreenHeight);
+		Change_Display_Mode(Options.ScreenWidth, Options.ScreenHeight);
+		LogicalSurface = HiddenSurface;
+		return(false);
+	}
+
+	DebugString("Keeping display mode @ %dx%d\n", width, height);
+	LogicalSurface = HiddenSurface;
+	return(true);
+}
+
+
 /// <summary>
 /// Tries a display mode out and asks the player to confirm it.
 /// This routine switches to the requested mode and puts up a confirmation dialog. If the
@@ -201,7 +288,6 @@ bool Test_Display_Mode_Dialog(int width, int height)
 	Update_Visible_Surface();
 
 	if (!Change_Display_Mode(width, height)) {
-		Show_Mouse();
 		return(false);
 	}
 
@@ -210,41 +296,13 @@ bool Test_Display_Mode_Dialog(int width, int height)
 	Show_Mouse();
 	Draw_Menu_Background();
 
-	if (!UI_Confirm_Mode_Dialog()) {
-		DebugString("Resetting display mode @ %dx%d\n", Options.ScreenWidth, Options.ScreenHeight);
-		Change_Display_Mode(Options.ScreenWidth, Options.ScreenHeight);
-		LogicalSurface = HiddenSurface;
+	UIDisplayConfirmPresenterClass screen;
+	screen.Refresh();
 
-		Draw_Menu_Background();
-		return(false);
-	}
+	// A mode whose confirmation could not be shown is refused, because the screen it would
+	// have been read on may be the unreadable one.
+	bool const accepted = UI_Display_Confirm_Screen(screen).Outcome != UIResult::OUTCOME_FAILED_TO_OPEN
+		&& screen.Choice == UIDisplayConfirmPresenterClass::CHOICE_ACCEPT;
 
-	DebugString("Keeping display mode @ %dx%d\n", width, height);
-	LogicalSurface = HiddenSurface;
-	return(true);
-}
-
-
-/// <summary>
-/// Shows the display options until the player leaves them or keeps a new display mode.
-/// A picked mode is applied as a trial; if the player does not confirm it, the screen opens
-/// again.
-/// </summary>
-static void Display_Options_Dialog(void)
-{
-	while (true) {
-		std::optional<UIDisplayMode> picked = UI_Display_Dialog();
-		if (!picked.has_value()) {
-			break;
-		}
-
-		if (WWMessageBox().Process(TXT_ABOUT_TO_TRY_MODE, TXT_OK, TXT_CANCEL) != 0) {
-			break;
-		}
-		if (Test_Display_Mode_Dialog(picked->Width, picked->Height)) {
-			Options.ScreenWidth = picked->Width;
-			Options.ScreenHeight = picked->Height;
-			break;
-		}
-	}
+	return(Keep_Or_Reset_Display_Mode(width, height, accepted));
 }

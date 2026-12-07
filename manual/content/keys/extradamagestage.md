@@ -8,4 +8,6 @@ when_omitted:
   value: "yes"
 ---
 
-A structure's artwork has only healthy and damaged frames; [`AnimIdle`](/keys/animidle/) covers where the damaged frames begin.
+The name promises a third condition for the structure's artwork beyond healthy and damaged. Nothing reads the stored flag. A structure's artwork still has exactly two conditions, and [`AnimIdle`](/keys/animidle/) covers where the damaged one begins.
+
+The stored default is `yes`, so writing `ExtraDamageStage=no`, as much of the shipped art does, changes nothing either.

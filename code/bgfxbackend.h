@@ -7,6 +7,10 @@
  * See LICENSE.md for applicable additional terms and warranty disclaimers.
  ******************************************************************************/
 
+// The renderer's private interface. Only bgfxbackend.cpp includes bgfx, so no bgfx type
+// appears here and no other translation unit needs the library's headers or its build
+// settings. video.cpp is the only caller.
+
 #pragma once
 
 #include "nativewindow.hh"
@@ -35,11 +39,10 @@ void Backend_Shutdown(void);
 bool Backend_Set_Frame_Size(int width, int height);
 void Backend_On_Resize(int drawablewidth, int drawableheight);
 
-bool Backend_Present(void const * pixels, int pitch, int destx, int desty, int destwidth, int destheight, BackendScaleMode mode);
+// Uploads the frame and submits it. The pixels are 16 bit 565 and stay owned by the
+// caller; they are consumed before this returns. Nothing reaches the screen until
+// Backend_End_Frame, so an overlay drawn in between shares the frame.
+void Backend_Present(void const * pixels, int pitch, int destx, int desty, int destwidth, int destheight, BackendScaleMode mode, bool upload);
 void Backend_End_Frame(void);
-
-void Backend_Build_Ortho_Projection(float * result, int width, int height);
-
-bool Backend_Frame_Is_Point_Sampled(void);
 
 char const * Backend_Renderer_Name(void);

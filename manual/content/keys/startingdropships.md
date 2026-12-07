@@ -12,23 +12,10 @@ when_omitted:
 StartingDropships=2
 ```
 
-Any value above zero opens the dropship loadout screen after the briefing and before the action movie. Each dropship holds five units, and the units the player picks fill the player's three dropship loadouts in order. Zero skips the screen, which is what nearly every mission does.
+Any figure above zero opens the loadout screen after the briefing and before the action movie, with five slots to a dropship. The units chosen there fill the player house's three dropship slots in order. A reinforcement whose task force names `DSHP` and nothing else then arrives carrying a dropship's load, so the mission's own triggers decide when each one lands. The slot is checked and counted on the player's house but read and advanced on the reinforcement's, and only the player's house is ever given a loadout. A dropship reinforcement sent for any other house therefore draws its cargo from three slots nothing ever filled: the loadout begins with its entry count at zero but its five unit pointers never set, and the reinforcement takes as many of them as the player is currently carrying, handing each to the game as an object type without checking it. The same mismatch suppresses the delivery outright while the player's own current loadout is empty, so it goes wrong only once the player has filled theirs. Zero skips the screen entirely, which is what nearly every mission does.
 
 [`AllowableUnits`](/keys/allowableunits/) decides what the screen offers.
 
-:::danger[Keep the value at 3 or below]
-The screen has pictures and slot positions for one to three dropships only. A value of 4 or more reads past the end of both tables, and any units chosen for a fourth dropship are written past the end of the player's three loadouts.
-:::
-
-The mission's triggers deliver the loadouts as reinforcements. A reinforcement whose task force is a single `DSHP` entry arrives as a loaded dropship. Each dropship reinforcement moves that house on to its next loadout, even when the team then cannot be created and nothing arrives. A refused one, described below, does not. After a house's third delivery, a `DSHP` reinforcement is sent as an ordinary reinforcement with no cargo.
-
-The player's next loadout decides whether a dropship arrives and how many units it carries, whichever house it is sent for:
-
-- While the player's next loadout is empty, the reinforcement is refused.
-- Otherwise the dropship carries one unit per unit in the player's next loadout, taken from the loadout of the house it is sent for.
-
-A dropship sent for the player therefore carries exactly what the player chose. Only the player's house has loadouts.
-
-:::danger[Send dropship reinforcements only for the player]
-A `DSHP` reinforcement sent for any other house while the player's next loadout holds units crashes the game.
+:::danger[Asking for more than three reads past the end of fixed tables]
+The screen picks its backdrop and its slot positions out of tables with three entries each, and indexes them with the figure given, minus one, without checking the range. A figure of four or more reads past the end of both tables and hands the result to the file loader and the button layout, and the chosen units are then stored into three per-house slots that a fourth dropship also overruns.
 :::

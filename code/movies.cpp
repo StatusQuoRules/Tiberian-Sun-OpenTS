@@ -343,8 +343,25 @@ void Movie_Queue_Ingame(VQHandle * handle)
 		handle->InitialRect.X = Map.RadX + Map.RadOffX;
 		handle->InitialRect.Y = Map.RadY + Map.RadOffY;
 		handle->StretchRect = handle->InitialRect;
+		handle->DrawSurface = NULL;
 		IngameVQ.Add(handle);
 	}
+}
+
+
+bool Movie_Advance_Ingame_Frame(VQHandle * handle, bool &finished)
+{
+	if (SidebarSurface == NULL) {
+		return(false);
+	}
+
+	// Display mode changes replace the sidebar while movies can stay queued.
+	handle->DrawSurface = SidebarSurface;
+	handle->InitialRect.X = Map.RadX + Map.RadOffX;
+	handle->InitialRect.Y = Map.RadY + Map.RadOffY;
+	bool const drawn = Movie_Advance_Frame(handle, finished);
+	handle->DrawSurface = NULL;
+	return(drawn);
 }
 
 

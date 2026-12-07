@@ -98,9 +98,9 @@
 */
 #include "combuf.h"
 #include "netadmit.h"
-#include "nettiming.h"
 
-#include <optional>
+#include <cstddef>
+#include <cstdint>
 
 /*
 ********************************** Defines **********************************
@@ -122,6 +122,9 @@ struct CommHeaderType {
 	std::uint32_t PacketID;
 };
 #pragma pack(pop)
+
+static_assert(sizeof(CommHeaderType) == 7, "Packet header layout changed");
+static_assert(offsetof(CommHeaderType, PacketID) == 3, "Packet header layout changed");
 
 /*
 ***************************** Class Declaration *****************************
@@ -145,8 +148,9 @@ class ConnectionClass
 		/*.....................................................................
 		Constructor/destructor.
 		.....................................................................*/
-		ConnectionClass (int numsend, int numrecieve, int maxlen, unsigned short magicnum, unsigned int retry_delta,
-			unsigned int max_retries, unsigned int timeout, int extralen = 0, NetTiming::MillisecondClock const *clock = nullptr);
+		ConnectionClass (int numsend, int numrecieve, int maxlen,
+			unsigned short magicnum, unsigned int retry_delta,
+			unsigned int max_retries, unsigned int timeout, int extralen = 0);
 		virtual ~ConnectionClass (void);
 
 		/*.....................................................................
@@ -186,8 +190,6 @@ class ConnectionClass
 		unsigned int Time_Out (void) { return(Timeout); }
 		void Set_TimeOut (unsigned int t) { Timeout = t;}
 		unsigned int Max_Packet_Len (void) { return(MaxPacketLen); }
-		void Reset_Round_Trip_Time(void) {RoundTripEstimator.Reset();}
-		std::optional<NetTiming::Milliseconds> Smoothed_Round_Trip_MS(void) const;
 		static const char * Command_Name(int command);
 
 		int Num_Resends(void) const { return(NumResends); }
@@ -195,7 +197,6 @@ class ConnectionClass
 		int Percent_Lost(void) const { return(PercentLost); }
 		int Missed_Overall(void) const { return(MissedOverall); }
 		int Missed_Magic(void) const { return(MissedMagic); }
-		bool Is_Bad(void) const { return(IsBad); }
 
 		enum PacketDropReasonType {
 			CONNECTION_DROP_SHORT_HEADER,
@@ -231,8 +232,8 @@ class ConnectionClass
 		is protected; it's only called by the ACK/Retry logic, not the
 		application.
 		.....................................................................*/
-		virtual int Send(char *buf, int buflen, void *extrabuf, int extralen) = 0;
-		virtual bool Adaptive_Timing_Enabled(void) const {return(true);}
+		virtual int Send(char *buf, int buflen, void *extrabuf,
+			int extralen) = 0;
 		void Record_Packet_Drop(PacketDropReasonType reason);
 		void Record_Admission_Drop(NetAdmission::Error error, unsigned char code);
 
@@ -296,11 +297,6 @@ class ConnectionClass
 		on a packet, the connection is probably broken.
 		.....................................................................*/
 		unsigned int Timeout;
-
-		// An injected clock must outlive the connection.
-		NetTiming::MillisecondClock const *MillisecondTime;
-		NetTiming::RttEstimator RoundTripEstimator;
-		bool IsBad = false;
 
 		/*.....................................................................
 		Running totals of # of packets we send & receive which require an ACK,

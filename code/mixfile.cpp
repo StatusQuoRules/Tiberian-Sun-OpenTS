@@ -69,7 +69,7 @@
 **	with the mixfile system.
 */
 //template<class T>
-List<MixFileClass *> MixFileClass::List;
+List<MixFileClass *> MixFileClass::MixList;
 
 /// template class MixFileClass<CCFileClass>;
 
@@ -185,43 +185,7 @@ MixFileClass::MixFileClass(char const * filename, PKey const * key) :
 	/*
 	**	Attach to list of mixfiles.
 	*/
-	List.Add_Tail(this);
-}
-
-
-/// <summary>
-/// Moves this mixfile to be searched right after anchor, or before every other mixfile when
-/// anchor is NULL. A non-NULL anchor must be another mixfile that is being searched. A mixfile
-/// that failed to open stays out of the search.
-/// </summary>
-void MixFileClass::Search_After(MixFileClass * anchor)
-{
-	assert(anchor == NULL || (anchor != this && anchor->Is_Valid()));
-
-	if (!Is_Valid()) {
-		return;
-	}
-
-	if (anchor != NULL) {
-		anchor->Link(this);
-	} else {
-		List.Add_Head(this);
-	}
-}
-
-
-/// <summary>
-/// Moves this mixfile to be searched after every other mixfile. A mixfile that failed to open
-/// stays out of the search.
-/// </summary>
-void MixFileClass::Search_Last(void)
-{
-	if (!Is_Valid()) {
-		return;
-	}
-
-	Unlink();
-	List.Add_Tail(this);
+	MixList.Add_Tail(this);
 }
 
 
@@ -339,7 +303,7 @@ void const * MixFileClass::Retrieve(char const * filename)
  *=============================================================================================*/
 MixFileClass * MixFileClass::Finder(char const * filename)
 {
-	MixFileClass * ptr = List.First();
+	MixFileClass * ptr = MixList.First();
 	while (ptr->Is_Valid()) {
 		char path[_MAX_PATH];
 		char name[_MAX_FNAME];
@@ -581,7 +545,7 @@ bool MixFileClass::Offset(char const * filename, void ** realptr, MixFileClass *
 	/*
 	**	Sweep through all registered mixfiles, trying to find the file in question.
 	*/
-	ptr = List.First();
+	ptr = MixList.First();
 	while (ptr->Is_Valid()) {
 		SubBlock * block;
 
@@ -599,7 +563,10 @@ bool MixFileClass::Offset(char const * filename, void ** realptr, MixFileClass *
 			if (realptr != NULL && ptr->Data != NULL) {
 				*realptr = (char *)ptr->Data + block->Offset;
 			}
-			if (ptr->Data == NULL && offset != NULL) {
+			// The block's own offset is measured from the data section. The offset reported
+			// here is measured from the start of the archive file, cached or not, because
+			// that is the only thing a caller can seek to in the file it then opens.
+			if (offset != NULL) {
 				*offset += ptr->DataStart;
 			}
 			return(true);

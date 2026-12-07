@@ -39,7 +39,6 @@
 #include "credits.h"
 #include "dropship.h"
 #include "ftimer.h"
-#include "houseset.h"
 #include "object.h"
 #include "region.h"
 #include "rgb.h"
@@ -114,7 +113,7 @@ class HouseStaticClass {
 		**	start. Various forces during play may adjust the ally state
 		**	of this house.
 		*/
-		HouseSet Allies;
+		int Allies;
 
 		/*
 		**	This records the initial credits assigned to this house when the scenario
@@ -608,7 +607,7 @@ class HouseClass : public AbstractClass
 		**	This is used for the other side to be able to update their radar
 		**	map based on the cells that this house's units reveal.
 		*/
-		HouseSet RadarSpied;
+		int RadarSpied;
 
 		/*
 		**	Running score, based on units destroyed and units lost.
@@ -758,17 +757,7 @@ class HouseClass : public AbstractClass
 		*/
 		Cell Random_Cell_In_Zone(ZoneType zone) const;
 		static void Computer_Paranoid(void);
-		bool Is_Allowed_To_Ally(HouseClass const * house) const;
-		bool Can_Change_Alliance(HouseClass const * house) const;
-		bool Can_Order_Production(TechnoTypeClass const * type) const;
-		bool Can_Sell_Wall(Cell const & cell) const;
-		bool Can_See_Target(ObjectClass const * object) const;
-		bool Can_Grant_Control(HouseClass const * house) const;
-		bool Grants_Control_To(HouseClass const * house) const;
-		bool Is_Player_Commanded(void) const;
-		bool Toggle_Control_Grant(HouseClass const * house);
-		void End_Control_Grants(HouseClass * house);
-		int Total_Kills(void) const;
+		bool Is_Allowed_To_Ally(HouseClass * house) const;
 		void Super_Weapon_Handler(void);
 		int * Factory_Counter(RTTIType rtti);
 		int Factory_Count(RTTIType rtti) const;
@@ -813,9 +802,6 @@ class HouseClass : public AbstractClass
 		bool Is_Ally(ObjectClass const * object) const;
 		bool Is_Ally(AbstractClass const * target) const;
 		bool Shares_View_With(HouseClass const * house) const;
-		bool Sees_Whole_Map(void) const;
-		HouseClass * Player_View(void) const;
-		bool Is_Player_View(void) const;
 #ifdef _DEBUG
 		void Debug_Dump(MonoClass *mono) const;
 		void Print_Zone_Stats(int x, int y, ZoneType zone, MonoClass * mono) const;
@@ -1033,10 +1019,7 @@ class HouseClass : public AbstractClass
 		**	this house. It is presumed that any house that isn't an ally, is therefore
 		**	an enemy. A house is always considered allied with itself.
 		*/
-		HouseSet Allies;
-
-		// The houses whose players may order this house's units under shared control.
-		HouseSet ControlGrantees;
+		unsigned Allies;
 
 		/*
 		**	General low-power related damaged is doled out whenever this timer

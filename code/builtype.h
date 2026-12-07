@@ -60,16 +60,6 @@ class BuildingTypeClass : public TechnoTypeClass
 		Point3D HalfDamageSmokeLocation2;
 
 		/*
-		 * This is the sound effect to play when the animation of the gate is rising.
-		 */
-		VocType GateUpSound;
-
-		/*
-		 * This is the sound effect to play when the animation of the gate is lowering.
-		 */
-		VocType GateDownSound;
-
-		/*
 		 * This is the time, expressed in minutes, that a gate stays open after the last thing
 		 * has passed through it. When it expires the gate closes again of its own accord.
 		 */
@@ -128,10 +118,10 @@ class BuildingTypeClass : public TechnoTypeClass
 		TStringID<23> PowersUpBuilding;
 
 		/*
-		 * This is the object given away free when this building is first completed -- the
+		 * This is the unit given away free when this building is first completed -- the
 		 * harvester a refinery arrives with. Its cost is refunded if it cannot be placed.
 		 */
-		TechnoTypeClass const * FreeUnit;
+		UnitTypeClass const * FreeUnit;
 
 		/*
 		**	This is the direction (from the center cell) of the building in order to find a
@@ -719,7 +709,8 @@ class BuildingTypeClass : public TechnoTypeClass
 
 		/*
 		 * If this building is the deployed form of a core defender, then this flag will be
-		 * true. It also supplies the default for IsImmuneToEMP.
+		 * true. An EM pulse leaves such a structure running where it would shut down any
+		 * other building.
 		 */
 		bool IsCoreDefender;
 
@@ -912,7 +903,6 @@ class BuildingTypeClass : public TechnoTypeClass
 		static void Post_Read_Tile_Fixup(void);
 		bool Can_Always_Undeploy(void) const;
 		bool Is_Mobile_Deployer(void) const;
-		virtual bool Is_Immune_To_EMP(void) const override;
 		Dir256 Deploy_Facing(void) const;
 		void Calculate_Base_Defense_Values(void);
 

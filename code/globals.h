@@ -123,7 +123,6 @@ extern bool Debug_Playtest;
 extern bool Debug_Trap_Check_Heap;
 extern bool Debug_Print_Events;
 extern bool Debug_Console;
-extern bool Debug_MultipleInstances;
 
 extern ParticleSystemClass *GasSystem;
 
@@ -222,7 +221,6 @@ extern int							TargetScan;
 extern int							SidebarRedraws;
 //extern DMonoType					MonoPage;
 extern bool							GameActive;
-extern bool							GameLoopActive;
 extern bool							SpecialFlag;
 extern int							ScenarioInit;
 extern HouseClass *					PlayerPtr;
@@ -306,6 +304,7 @@ extern const Coord COORD_NONE;
 /************************************************************
 **	Win32 specific externs
 */
+extern int ReadyToQuit;							//Are we about to exit cleanly
 void Memory_Error_Handler(void);				//Memory error handler function
 
 extern bool TacticalActive;

@@ -14,6 +14,7 @@
 // dispatch never indexed, so until that table was repointed none of this code had ever run and
 // nothing would have noticed it drawing the wrong thing. Needs no game data.
 
+#include <cstdio>
 #include <cstring>
 #include <climits>
 
@@ -21,8 +22,6 @@
 #include "voxlib.h"
 
 #include "voxelgolden.h"
-
-#include "doctest/doctest.h"
 
 void __cdecl Draw_Voxel_Regular_Normals(VoxelFuncArgumentStruct * state);
 void __cdecl Draw_Voxel_Reverse_Normals(VoxelFuncArgumentStruct * state);
@@ -64,6 +63,9 @@ unsigned char EndOffsets[SPANMAX];
 unsigned char VoxelData[DATAMAX];
 
 unsigned int Seed = 0;
+
+int Failures = 0;
+int Checked = 0;
 
 
 unsigned int Next_Random(void)
@@ -145,7 +147,7 @@ void Build_Layer(unsigned int seed, int columns, int zsize, bool withnormals)
 			VoxelData[at++] = (unsigned char)run;
 
 			/*
-			 * A voxel is a color and a normal for the drawers that shade, and a color
+			 * A voxel is a colour and a normal for the drawers that shade, and a colour
 			 * on its own for the two that do not.
 			 */
 			for (int v = 0; v < run; v++) {
@@ -208,7 +210,7 @@ void Setup(VoxelFuncArgumentStruct & arg)
 }	// namespace
 
 
-TEST_CASE("voxel drawing matches the recorded assembly")
+int main(void)
 {
 	for (int i = 0; i < VoxelGoldenCaseCount; i++) {
 		VoxelGoldenCase const & test = VoxelGoldenCases[i];
@@ -223,8 +225,17 @@ TEST_CASE("voxel drawing matches the recorded assembly")
 
 		unsigned long long const hash = Hash(VoxelDrawBuffer, sizeof(VoxelDrawBuffer));
 
-		INFO(Names[test.Which], " seed ", test.Seed);
-		CHECK(hash == test.Hash);
+		if (hash != test.Hash) {
+			std::printf("FAILED %-38s seed %u: expected %llu, got %llu\n",
+				Names[test.Which], test.Seed, test.Hash, hash);
+			Failures++;
+		}
+
+		Checked++;
 	}
 
+	std::printf("%-52s %s\n", "Voxel drawing matches the recorded assembly", Failures == 0 ? "ok" : "FAILED");
+	std::printf("checked %d cases, %d mismatches\n", Checked, Failures);
+
+	return(Failures == 0 ? 0 : 1);
 }

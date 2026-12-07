@@ -98,6 +98,8 @@ class TriggerClass : public AbstractClass
 		void Reset_Global_Linked_Timed_Events(int global);
 		void Reset_Local_Linked_Timed_Events(int local);
 		void Reset_All_Timed_Events(void);
+		int Time_Remaining() const {return Timer;}
+		void Extend_Timer(int ticks) {Timer = Timer + ticks;}
 
 		void Mark_To_Delete(void);
 		bool Is_Marked_To_Delete(void) const;

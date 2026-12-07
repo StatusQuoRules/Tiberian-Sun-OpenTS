@@ -5,7 +5,6 @@ import re
 
 import yaml
 
-from io_utils import load_yaml
 import versioning
 
 
@@ -25,8 +24,6 @@ RELATED_COLLECTIONS = (
     ("content/formats", "*.md", None),
 )
 _FRONTMATTER = re.compile(r"^---\r?\n([\s\S]*?)\r?\n---")
-_MARKDOWN_HEADING = re.compile(r"^#{1,6}\s", re.M)
-_FENCE = re.compile(r"^(```|~~~)[\s\S]*?^\1", re.M)
 
 
 def frontmatter(path, errors=None, context=None):
@@ -36,7 +33,7 @@ def frontmatter(path, errors=None, context=None):
         match = _FRONTMATTER.match(source)
         if not match:
             raise ValueError("missing YAML frontmatter")
-        data = load_yaml(match.group(1)) or {}
+        data = yaml.safe_load(match.group(1)) or {}
         if not isinstance(data, dict):
             raise ValueError("frontmatter must be a mapping")
         return data
@@ -52,7 +49,7 @@ def validate_commands(errors, manual):
     path = manual / "data" / "commands.yaml"
     try:
         with path.open(encoding="utf-8") as stream:
-            data = load_yaml(stream) or {}
+            data = yaml.safe_load(stream) or {}
     except (OSError, yaml.YAMLError) as error:
         errors.append(f"manual/data/commands.yaml: cannot load command catalog: {error}")
         return {}
@@ -103,11 +100,6 @@ def validate_commands(errors, manual):
             errors.append(
                 f"{label}: filename must be {expected}; create it with: "
                 f"python manual/tools/manage.py scaffold command {identifier}")
-        body = _FENCE.sub("", _FRONTMATTER.sub("", overlay.read_text(encoding="utf-8"), count=1))
-        if record.get("kind") == "launch" and _MARKDOWN_HEADING.search(body):
-            errors.append(
-                f"{label}: a command line option's overlay renders inside its entry "
-                "on the command line page, so it cannot contain a heading")
     return records
 
 

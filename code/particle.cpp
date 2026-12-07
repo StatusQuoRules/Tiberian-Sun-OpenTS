@@ -8,6 +8,7 @@
  ******************************************************************************/
 
 #include "always.h"
+#include "chaos.h"
 
 #include "particle.h"
 
@@ -323,6 +324,7 @@ void ParticleClass::Gas_Behavior_AI(void)
 				ObjectClass * next = occupier->Next;
 				Coord ocoord = occupier->Get_Coord();
 				ResultType result = RESULT_NONE;
+				bool v29_infantry = (occupier->RTTI == RTTI_INFANTRY);
 				if (occupier->IsActive) {
 					if (occupier->Strength > 0) {
 						int damage = Class->Damage;
@@ -331,7 +333,12 @@ void ParticleClass::Gas_Behavior_AI(void)
 				}
 				occupier = next;
 
-				if (result == RESULT_DESTROYED) {
+				if (result == RESULT_DESTROYED && V29ChaosClass::Is_Active()) {
+					/* Deaths on Tiberium are already handled by the V29 death hook. */
+					if (v29_infantry && Map[ocoord].Tiberium_Type_Here() == TIBERIUM_NONE) {
+						V29ChaosClass::Queue_Visceroid(ocoord);
+					}
+				} else if (result == RESULT_DESTROYED) {
 					if (Scen->IsTiberiumDeathToVisceroid) {
 						UnitClass * visc = new UnitClass(Rule->SmallVisceroid, House_From_HousesType(HouseTypeClass::From_Name("Neutral")));
 						if (visc) {

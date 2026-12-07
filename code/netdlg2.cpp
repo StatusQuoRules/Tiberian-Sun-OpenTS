@@ -33,23 +33,22 @@
 #include "mplayer.h"
 #include "msgbox.h"
 #include "netdlg.h"
+#include "netglobal.h"
 #include "netshare.h"
-#include "nettiming.h"
 #include "newmenu.h"
 #include "rules.h"
 #include "scenario.h"
-#include "sdl/sdlwindow.h"
 #include "sendfile.h"
+#include "srfcache.h"
 #include "stimer.h"
 #include "timer.h"
-#include "ui/screens/msgbox/uimsgbox.h"
-#include "ui/screens/netlobby/uinetlobby.h"
 #include "utf8.h"
+#include "ui/uilobby.h"
+#include "ui/uishell.h"
 #include "winstub.h"
 #include "wsproto.h"
 
 #include <algorithm>
-#include <thread>
 
 
 /*
@@ -57,19 +56,17 @@
 */
 static int Request_To_Join(int join_index);
 static void Unjoin_Game(int game_index);
-static void Send_Join_Queries(int gamenow, int playernow, int chatnow, int init = 0);
 static void Get_Join_Responses(void);
+static bool Lobby_Seat_Is_Valid(int house, int color);
 
 bool Net2ReadyToGo(int load_game);
-void Net2ServiceGameList(void);
 
 int CurGame;
-UINetChoice _netresponse;
+int _netresponse;
 JoinStateType JoinState;
+char SerialNumber[23];
 bool Net2IsGameListActive = true;
 bool Net2GameStarted = false;
-
-Net2LobbyPhaseType Net2LobbyPhase = NET2_LOBBY_NONE;
 
 int RulesID;
 int ArtID;
@@ -79,14 +76,145 @@ int Net2_g_Col_Accept;
 int Net2_g_Col_Name;
 int Net2_g_Col_House;
 
+// The lobby screen the driver is running. The dialog procedures read its view-model and
+// queue intents against it; the driver executes the queue after its pump returns.
+// code/ui/uilobby.cpp holds the pointer, because a message produced away from a screen has
+// to reach the same model.
+static UILobbyPresenterClass * Lobby_Screen(void)
+{
+	return(UI_Lobby_Screen());
+}
+
+
+// Is the lobby being shown through RmlUi? Latched when the lobby opens, the way every
+// migrated screen latches its selection at screen entry.
+
+
+int Net2LobbyScreenID(void)
+{
+	UILobbyPresenterClass const * const screen = Lobby_Screen();
+
+	if (screen == NULL) {
+		return(0);
+	}
+
+	switch (screen->Showing) {
+		case UILobbyPresenterClass::SCREEN_GAME_LIST: return(IDD_MPLAYER_GAME_LIST);
+		case UILobbyPresenterClass::SCREEN_HOST:      return(IDD_MPLAYER_HOST);
+		case UILobbyPresenterClass::SCREEN_GUEST:     return(IDD_MPLAYER_GUEST);
+		default:                                      return(0);
+	}
+}
+
 
 /// <summary>
-/// Returns the first color from reqcolor onward, wrapping, that no player other than the one
-/// at index holds.
+/// Shows one of the lobby's three screens.
+/// The screen the lobby moved away from stays alive underneath, which is what the lobby's
+/// own dialogs did.
 /// </summary>
+static void Lobby_Open_Screen(UILobbyPresenterClass::ScreenType kind)
+{
+	UILobbyPresenterClass * const screen = Lobby_Screen();
+	if (screen == NULL) {
+		return;
+	}
+
+	screen->Showing = kind;
+
+	// What the legacy dialog's WM_INITDIALOG did before it put anything on a control.
+	switch (kind) {
+		case UILobbyPresenterClass::SCREEN_GAME_LIST: screen->Open(); break;
+		case UILobbyPresenterClass::SCREEN_HOST:      screen->Open_Host(); break;
+		case UILobbyPresenterClass::SCREEN_GUEST:     screen->Open_Guest(); break;
+		default: break;
+	}
+}
+
+
+/// <summary>
+/// One pass of the lobby's own maintenance, which both of its drivers run through the
+/// presenter's Service.
+/// </summary>
+void Net2ServiceLobby(void)
+{
+	Ipx.Service();
+	Call_Back();
+	Ipx.Service();
+	Title_Screen_Restore();
+
+	if (Net2LobbyScreenID() == 0) {
+		return;
+	}
+
+	Send_Join_Queries(false, false, false, false);
+	Get_Join_Responses();
+	if (Net2LobbyScreenID() == IDD_MPLAYER_HOST) {
+		PumpGameopts(false);
+	}
+	Net2ServiceGameList();
+}
+
+
+/// <summary>
+/// Maps a lobby answer onto the control identifier the driver loop already tests, the way
+/// every migrated screen's wrapper maps its outcome onto the value its caller expects.
+/// </summary>
+static int Lobby_Response_Identifier(UILobbyPresenterClass::ResponseType response)
+{
+	switch (response) {
+		case UILobbyPresenterClass::RESPONSE_CANCEL: return(IDCANCEL);
+		case UILobbyPresenterClass::RESPONSE_JOIN:   return(IDC_GAMELIST_JOIN);
+		case UILobbyPresenterClass::RESPONSE_NEW:    return(IDC_GAMELIST_NEW);
+		case UILobbyPresenterClass::RESPONSE_GO:     return(IDC_GO);
+		default:                                     return(0);
+	}
+}
+
+
+/// <summary>
+/// Answers the lobby driver from the network rather than from a button.
+/// The runner returns on a result or a suspension, so a screen answered from inside its own
+/// service steps aside; otherwise the driver never gets its pass back to act on the answer.
+/// </summary>
+static void Net2AnswerLobby(int response)
+{
+	_netresponse = response;
+	if (Lobby_Screen() != NULL) {
+		Lobby_Screen()->Answered = true;
+	}
+}
+
+
+/// <summary>
+/// Fetches a player color that nobody else has claimed.
+/// This routine is used when a player asks for a color, so that no two players in the
+/// same game end up wearing the same one.
+/// </summary>
+/// <param name="reqcolor">The color the player would prefer to have.</param>
+/// <param name="index">The player doing the asking, so that its own color is not counted
+/// against it.</param>
+/// <returns>Returns with the color the player should use.</returns>
+/// <summary>
+/// Is a seat a peer asked for one the game can actually give it?
+/// The house indexes the house type list and the color indexes the color table when the
+/// scenario starts, and both arrive from another machine.
+/// </summary>
+static bool Lobby_Seat_Is_Valid(int house, int color)
+{
+	return(house >= 0 && house < HouseTypes.Count() && color >= 0 && color < MAX_MPLAYER_COLORS);
+}
+
+
 int Net2FirstFreeColor(int reqcolor, int index)
 {
 	int color;
+
+	// The requested color may have come off the network, and every later step of this
+	// routine keeps a color in range only because the first one is.
+	if (reqcolor < 0 || reqcolor >= MAX_MPLAYER_COLORS) {
+		reqcolor = 0;
+	}
+
 	while (1) {
 		int taken = 0;
 		color = reqcolor;
@@ -108,402 +236,47 @@ int Net2FirstFreeColor(int reqcolor, int index)
 }
 
 
-UINetChoice Net2Response(void)
-{
-	return(_netresponse);
-}
-
-
-int Net2CurrentGame(void)
-{
-	return(CurGame);
-}
-
-
 /// <summary>
-/// Returns the country at the given row of the lobby's country list, or -1 when there is no
-/// such row.
+/// Services the network while something else is waiting.
+/// This routine is handed to the parts of the game that must block for a while -- the
+/// message boxes and the file transfers -- so that the game keeps ticking over and the
+/// join protocol keeps answering while they do.
 /// </summary>
-int Net2Country_At(int index)
-{
-	for (int country = 0; country < HouseTypes.Count(); country++) {
-		if (!HouseTypes[country]->IsMultiplay) {
-			continue;
-		}
-		if (index == 0) {
-			return(country);
-		}
-		index--;
-	}
-
-	return(-1);
-}
-
-
-/// <summary>
-/// Sets the local player's handle and sends it to the lobby.
-/// </summary>
-/// <remarks>A name longer than Session.Handle holds is cut to fit; read Session.Handle for the
-/// name in use.</remarks>
-void Net2Set_Handle(char const * name)
-{
-	if (strcmp(name, Session.Handle) == 0) {
-		return;
-	}
-
-	UTF8::Copy(Session.Handle, sizeof(Session.Handle), name);
-	Send_Join_Queries(0, 0, 1, 0);
-}
-
-
-/// <summary>
-/// Removes the named player from the game this machine hosts.
-/// </summary>
-void Net2Kick(char const * name)
-{
-	if (strcmp(name, Session.Handle) == 0) {
-		return;
-	}
-
-	for (int index = 0; index < Session.Players.Count(); index++) {
-		if (strcmp(name, Session.Players[index]->Name) == 0) {
-			memset(&Session.GPacket, 0, sizeof(Session.GPacket));
-			Session.GPacket.Command = NET_REJECT_JOIN;
-			Session.GPacket.Reject.Why = (int)REJECT_BY_OWNER;
-			Ipx.Send_Global_Message(&Session.GPacket, 455, 1, &Session.Players[index]->Address);
-			break;
-		}
-	}
-}
-
-
-/// <summary>
-/// Selects a game in the browser and requests its player list.
-/// </summary>
-void Net2Select_Game(int index)
-{
-	if (JoinState > JOIN_NOTHING || index < 0 || index >= Session.Games.Count()) {
-		return;
-	}
-
-	int old = CurGame;
-	CurGame = index;
-	strcpy(Session.GameName, Session.Games[index]->Name);
-
-	Clear_Vector(&Session.Players);
-	if (old != CurGame) {
-		Send_Join_Queries(1, 1, 1, 0);
-	}
-}
-
-
-void Net2Host_Take_Color(int color)
-{
-	int old_color = Session.ColorIdx;
-
-	Session.ColorIdx = color;
-	Session.PrefColor = color;
-
-	int resolved = Net2FirstFreeColor(color, 0);
-	if (resolved != color) {
-		PMessagePrintf(ColorSystem, Fetch_String(TXT_COLOR_IN_USE));
-		resolved = Net2FirstFreeColor(old_color, 0);
-	}
-
-	Session.ColorIdx = resolved;
-	if (Session.Players.Count() > 0) {
-		Session.Players[0]->Player.Color = resolved;
-	}
-
-	PumpGameopts(1, 0);
-}
-
-
-/// <summary>
-/// Asks the host for a country and a color. The host keeps the player's current color when the
-/// requested one is taken, and sends any change to every player.
-/// </summary>
-void Net2Request_House_And_Color(int house, int color)
-{
-	Session.PrefColor = color;
-
-	char options[64];
-	sprintf(options, "R%d,%d", house, color);
-	SendPrivateGameopts(Session.GameName, options);
-}
-
-
-/// <summary>
-/// Shows a line of chat locally and sends it to the other players in the game this machine
-/// hosts or has joined, or otherwise to every contact in the game browser.
-/// </summary>
-void Net2Send_Chat(char const * text)
-{
-	GlobalPacketType gpacket;
-	memset(&gpacket, 0, sizeof(gpacket));
-
-	gpacket.Command = NET_MESSAGE;
-	strcpy(gpacket.Name, Session.Handle);
-	UTF8::Copy(gpacket.Message.Buf, sizeof(gpacket.Message.Buf), text);
-
-	PMessagePrintf(ColorMe, "[%s] %s", Session.Handle, gpacket.Message.Buf);
-
-	gpacket.Message.Color = Session.ColorIdx;
-	gpacket.Message.NameCRC = Compute_Name_CRC(Session.GameName);
-
-	DynamicVectorClass<NodeNameType *> & who = (JoinState == JOIN_CONFIRMED) ? Session.Players : Session.Chat;
-	for (int index = 1; index < who.Count(); index++) {
-		Ipx.Send_Global_Message(&gpacket, sizeof(gpacket), 1, &who[index]->Address);
-		Call_Back();
-	}
-}
-
-
-static void Net2Refresh_Preview(void)
-{
-	if (stricmp((char *)Session.Scenarios[Session.Options.ScenarioIndex] + DESCRIP_MAX, "RandMap.Sed") != 0) {
-		Update_Network_Dialog_Preview();
-		return;
-	}
-
-	delete MultiplayerMapPreview;
-	MultiplayerMapPreview = new MapPreviewClass;
-	MultiplayerMapPreview->Read_PCX_Preview("RandMap.img");
-	if (MultiplayerMapPreview->Get_Preview_Surface() == NULL) {
-		Update_Network_Dialog_Preview();
-	}
-}
-
-
-void Net2Pick_Map(void)
-{
-	int old = Session.Options.ScenarioIndex;
-
-	IsRandomMap = false;
-
-	if (!Scenario_Dialog()) {
-		Session.Options.ScenarioIndex = old;
-		Set_Scenario_Info_From_Index(Session.Options.ScenarioIndex);
-		Update_Network_Dialog_Preview();
-		IsRandomMap = true;
-		Net2Refresh_Preview();
-		PumpGameopts(1, 0);
-	} else {
-		if (!Set_Scenario_Info_From_Index(Session.Options.ScenarioIndex)) {
-			Session.Options.ScenarioIndex = old;
-		}
-		IsRandomMap = true;
-		Net2Refresh_Preview();
-	}
-}
-
-
-void Net2Join_Game(void)
-{
-	Session.NetStealth = false;
-	Session.Write_MultiPlayer_Settings();
-
-	if (Request_To_Join(CurGame)) {
-		JoinState = JOIN_WAIT_CONFIRM;
-	}
-}
-
-
-void Net2Host_Game(void)
-{
-	bool ok = true;
-
-	if (strlen(Session.Handle) < 1) {
-		UI_Network_Message_Box(Fetch_String(TXT_NAME_BLANK), UI_NETWORK_MESSAGE_OK, Net2Callback);
-		ok = false;
-	}
-
-	for (int i = 0; i < Session.Games.Count(); i++) {
-		if (ok && !strcmp(Session.Games[i]->Name, Session.Handle)) {
-			UI_Network_Message_Box(Fetch_String(TXT_GAMENAME_MUSTBE_UNIQUE), UI_NETWORK_MESSAGE_OK, Net2Callback);
-			ok = false;
-			break;
-		}
-	}
-
-	if (ok) {
-		strcpy(Session.GameName, Session.Handle);
-
-		Session.NetOpen = true;
-		Session.NetStealth = false;
-		Session.Options.ScenarioIndex = 0;
-		Session.PlayingAgainstVersion = VerNum.Version_Number();
-		Set_Scenario_Info_From_Index(Session.Options.ScenarioIndex);
-
-		Clear_Vector(&Session.Players);
-
-		NodeNameType * who = new NodeNameType;
-		strcpy(who->Name, Session.Handle);
-		who->Player.House = Session.House;
-		who->Player.Color = Session.ColorIdx;
-		Session.Players.Add(who);
-
-		JoinState = JOIN_CONFIRMED;
-
-		NodeNameType * game = new NodeNameType;
-		strcpy(game->Name, Session.Handle);
-		game->Address = Session.GAddress;
-		game->Game.IsOpen = true;
-		game->Game.LastTime = TickCount;
-		game->Game.Addon = Addon_Enabled(ADDON_FIRESTORM);
-		Session.Games.Add(game);
-
-		CurGame = Session.Games.Count() - 1;
-
-		Net2_Show_Lobby(NET2_LOBBY_HOST);
-	}
-}
-
-
-bool Net2Can_Start(void)
-{
-	Session.Write_MultiPlayer_Settings();
-
-	bool ok = true;
-	if (Session.Players.Count() == 1) {
-		PMessagePrintf(-1, Fetch_String(TXT_ONLY_ONE));
-		ok = false;
-	} else {
-		for (int i = 0; i < Session.Players.Count(); i++) {
-			if (Session.Players[i]->Player.Status == 0) {
-				PMessagePrintf(-1, Fetch_String(TXT_ACCEPTFIRST));
-				ok = false;
-				break;
-			}
-		}
-	}
-
-	int waypoints = RandomMapWaypointCount(Session.Options.ScenarioIndex);
-	if (waypoints < Session.Players.Count()) {
-		PMessagePrintf(-1, Fetch_String(TXT_SCENARIO_TOO_SMALL));
-		ok = false;
-	}
-
-	return(ok);
-}
-
-
-bool Net2_Service_Lobby(void)
-{
-	Ipx.Service();
-	std::this_thread::yield();
-	Call_Back();
-	Ipx.Service();
-	Title_Screen_Restore();
-
-	Main_Window_Pump_Events();
-
-	Call_Back();
-	if (_netresponse != UI_NET_NONE) {
-		return(false);
-	}
-
-	if (Net2LobbyPhase != NET2_LOBBY_NONE) {
-		Send_Join_Queries(false, false, false, false);
-		Get_Join_Responses();
-		if (Net2LobbyPhase == NET2_LOBBY_HOST) {
-			PumpGameopts(false);
-		}
-		Net2ServiceGameList();
-	}
-
-	return(false);
-}
-
-
-static void Net2_Enter_Lobby(Net2LobbyPhaseType phase)
-{
-	switch (phase) {
-		case NET2_LOBBY_GAME_LIST: {
-			CurGame = 0;
-			Net2IsGameListActive = 1;
-			Session.Options.ScenarioDescription[0] = '\0';
-			Session.ColorIdx = Session.PrefColor;
-
-			Clear_Vector(&Session.Games);
-			Clear_Vector(&Session.Players);
-			Clear_Vector(&Session.Chat);
-
-			NodeNameType * who = new NodeNameType;
-			strcpy(who->Name, Session.Handle);
-			who->Chat.LastTime = 0;
-			who->Chat.LastChance = 0;
-			who->Chat.Color = Session.GPacket.PlayerInfo.Color;
-			Session.Chat.Add(who);
-
-			NodeNameType * game = new NodeNameType;
-			strcpy(game->Name, "");
-			game->Game.IsOpen = 0;
-			game->Game.LastTime = 0;
-			Session.Games.Add(game);
-
-			Send_Join_Queries(true, false, true, true);
-			break;
-		}
-
-		case NET2_LOBBY_HOST:
-			VerNum.Init_Clipping();
-
-			srand(NonCriticalRandomNumber(1, 0x7FFF));
-			Seed = rand();
-
-			Set_Scenario_Info_From_Index(0);
-			Session.Options.ScenarioIndex = 0;
-			Update_Network_Dialog_Preview();
-
-			if (Session.Players.Count() > 0) {
-				Session.Players[0]->Player.House = Session.House;
-			}
-			PumpGameopts(1, 0);
-			Net2Host_Take_Color(Session.ColorIdx);
-			break;
-
-		case NET2_LOBBY_GUEST: {
-			int self = -1;
-			for (int index = 0; index < Session.Players.Count(); index++) {
-				if (strcmp(Session.Players[index]->Name, Session.Handle) == 0) {
-					self = index;
-				}
-			}
-			if (self != -1) {
-				Session.Players[self]->Player.Status = 0;
-			}
-
-			Session.Options.ScenarioDescription[0] = '\0';
-			break;
-		}
-
-		default:
-			break;
-	}
-}
-
-
-void Net2_Show_Lobby(Net2LobbyPhaseType phase)
-{
-	Net2_Clear_Chat_Log();
-
-	Net2LobbyPhase = phase;
-	Net2_Enter_Lobby(phase);
-}
-
-
-void Net2_Close_Lobby(void)
-{
-	Net2LobbyPhase = NET2_LOBBY_NONE;
-}
-
-
+/// <returns>bool; Should the caller abandon what it is waiting on?</returns>
 bool Net2Callback(void)
 {
 	Call_Back();
 	Get_Join_Responses();
 	return(false);
+}
+
+
+void _Net2DisplayUsers(void);
+
+
+/// <summary>
+/// Redisplays the list of users.
+/// This routine is the entry point the network code reaches for whenever a change to the
+/// user list has to find its way onto the screen.
+/// </summary>
+void Net2DisplayUsers(void)
+{
+	_Net2DisplayUsers();
+}
+
+/// <summary>
+/// Redisplays the list of users.
+/// Out in the lobby this is the roster of everyone chatting. Within a game it becomes the
+/// player list, each row carrying the player's color, house emblem, and ready marker. The
+/// selection and the scroll position survive the rebuild.
+/// </summary>
+void _Net2DisplayUsers(void)
+{
+	if (Lobby_Screen() == NULL) {
+		return;
+	}
+
+	Lobby_Screen()->Build_User_Rows();
 }
 
 
@@ -552,8 +325,10 @@ void Net2ServiceGameList(void)
 				delete Session.Games[i];
 				Session.Games.Delete(Session.Games[i]);
 
-						if (i <= CurGame) {
-									Send_Join_Queries(0, 1, 0, 0);
+				Net2DisplayGameList();
+				if (i <= CurGame) {
+					Net2DisplayUsers();
+					Send_Join_Queries(0, 1, 0, 0);
 				}
 			}
 		}
@@ -566,7 +341,8 @@ void Net2ServiceGameList(void)
 		if (TickCount - Session.Chat[i]->Chat.LastTime > 6 * TIMER_SECOND) {
 			delete Session.Chat[i];
 			Session.Chat.Delete(Session.Chat[i]);
-				} else if (TickCount - Session.Chat[i]->Chat.LastTime > 5 * TIMER_SECOND &&
+			Net2DisplayUsers();
+		} else if (TickCount - Session.Chat[i]->Chat.LastTime > 5 * TIMER_SECOND &&
 			Session.Chat[i]->Chat.LastChance == 0) {
 			GlobalPacketType packet;
 			memset (&packet, 0, sizeof(GlobalPacketType));
@@ -577,6 +353,22 @@ void Net2ServiceGameList(void)
 			Session.Chat[i]->Chat.LastChance = 1;
 		}
 	}
+}
+
+
+/// <summary>
+/// Redisplays the list of games available to join.
+/// The lobby heads the list and the games other hosts are advertising follow it. The
+/// current selection is clamped and re-applied, since a game can vanish out from under
+/// the player at any moment.
+/// </summary>
+void Net2DisplayGameList(void)
+{
+	if (Lobby_Screen() == NULL) {
+		return;
+	}
+
+	Lobby_Screen()->Build_Game_Rows();
 }
 
 
@@ -658,6 +450,7 @@ void Net2SetAccept(char * who, int status)
 	if (offset != -1) {
 		Session.Players[offset]->Player.Status = status;
 	}
+	Net2DisplayUsers();
 }
 
 
@@ -702,6 +495,10 @@ int Net2SetHouseAndColor(char *who, int house, int color)
 	int offset = -1;
 	int retval = 0;
 
+	if (!Lobby_Seat_Is_Valid(house, color)) {
+		return(0);
+	}
+
 	for (int i = 0; i < Session.Players.Count(); i++) {
 		if (strcmp(Session.Players[i]->Name, who) == 0) {
 			offset = i;
@@ -715,15 +512,105 @@ int Net2SetHouseAndColor(char *who, int house, int color)
 
 		Session.Players[offset]->Player.House = house;
 		Session.Players[offset]->Player.Color = color;
-		}
+		Net2DisplayUsers();
+	}
 
 	if (offset == 0) {
 		Session.PrefColor = color;
+	}
+
+	if (offset == 0) {
 		Session.ColorIdx=color;
 		Session.House=house;
 	}
 
 	return(retval);
+}
+
+
+/// <summary>
+/// Fetches the serial number recorded in the registry.
+/// A key that is missing, or that cannot be opened, simply leaves the buffer as it was
+/// found -- the caller is expected to have primed it with something harmless.
+/// </summary>
+/// <param name="serial">Buffer to fill in with the serial number found.</param>
+/// <param name="reg_key">The registry key, beneath the local machine hive, to read from.</param>
+/// <remarks>Be sure the buffer is big enough to hold an entire encrypted serial number.</remarks>
+static void Get_Serial_From_Registry(char * serial, char const * reg_key)
+{
+	if (reg_key && strlen(reg_key) != 0) {
+		HKEY rKey;
+		char keyname[256];
+		strcpy(keyname, reg_key);
+		if (RegOpenKeyEx(HKEY_LOCAL_MACHINE, keyname, 0, KEY_READ, &rKey) == ERROR_SUCCESS) {
+			DWORD type;
+			DWORD sizeOfBuffer = ENCRYPTION_STRING_LENGTH;
+			RegQueryValueEx(rKey, "Serial", NULL, &type, (BYTE *)serial, &sizeOfBuffer);
+			RegCloseKey(rKey);
+		}
+	}
+	serial[SERIAL_MAX-1] = 0;
+}
+
+
+/// <summary>
+/// Fetches the decrypted serial number of this installation.
+/// The scrambled serial is pulled out of the registry and then unpicked with the key file
+/// that shipped alongside the game. This routine is used to identify the player to the
+/// online service.
+/// </summary>
+/// <param name="buffer">Buffer to fill in with the decrypted serial number.</param>
+/// <returns>bool; Was the serial number recovered? Failure means the key file was not
+/// available.</returns>
+/// <remarks>Be sure the destination buffer is big enough to hold an entire serial number.</remarks>
+bool Decrypt_Serial(char * buffer)
+{
+	char serial[ENCRYPTION_STRING_LENGTH];
+
+	bool encrypt = false;
+
+	memset(serial, '0', SERIAL_MAX-1);
+	serial[SERIAL_MAX-1] = 0;
+	strcpy(buffer, serial);
+	memset(serial, 0, sizeof(serial));
+
+	Get_Serial_From_Registry(serial, "SOFTWARE\\Westwood\\Tiberian Sun");
+
+	strcpy(buffer, serial);
+
+	int sign = encrypt ? 1 : -1;
+
+	int number;
+	int temp;
+	int pos = 0;
+
+	FILE *in = fopen("woldata.key", "r");
+
+	if (in == NULL) {
+		return(false);
+	}
+
+	while ((number = fgetc(in)) != EOF) {
+		temp = serial[pos] - '0';
+		temp %= 10;
+		number *= sign;
+		temp += number;
+		temp += 1000;
+		temp %= 10;
+		temp += '0';
+		serial[pos] = temp;
+
+		pos++;
+		if (pos == (int)strlen(serial)) {
+			pos = 0;
+		}
+	}
+
+	fclose(in);
+
+	strcpy(buffer, serial);
+
+	return(true);
 }
 
 
@@ -748,6 +635,7 @@ bool Net2Remote_Connect(void)
 	RulesClass::Load_Art_INI();
 	ArtID = RulesClass::Get_Art_Unique_ID();
 	AIID = RulesClass::Get_AI_Unique_ID();
+	Decrypt_Serial(SerialNumber);
 
 	//------------------------------------------------------------------------
 	//	Init network timing parameters; these values should work for both a
@@ -777,49 +665,75 @@ bool Net2Remote_Connect(void)
 
 	Net2GameStarted = false;
 
-	Net2_Show_Lobby(NET2_LOBBY_GAME_LIST);
+	UILobbyPresenterClass screen;
+	UI_Set_Lobby_Screen(&screen);
 
-	_netresponse = UI_NET_NONE;
+	Lobby_Open_Screen(UILobbyPresenterClass::SCREEN_GAME_LIST);
+	Net2DisplayUsers();
+
+	_netresponse = 0;
 	CurGame = 0;
 	JoinState = JOIN_NOTHING;
 	Net2IsGameListActive = true;
 
+	//------------------------------------------------------------------------
+	// Keep looping until something useful happens.
+	//------------------------------------------------------------------------
 	while (true) {
-		UINetChoice choice = UI_Net_Lobby_Run();
+		//.....................................................................
+		// Pop up the network Join/New dialog
+		//.....................................................................
+		while (_netresponse == 0) {
+			UI_Lobby_Run(screen);
 
-		UINetChoice const answer = (choice != UI_NET_NONE) ? choice : _netresponse;
-		_netresponse = UI_NET_NONE;
+			screen.Result.reset();
+			if (screen.Response != UILobbyPresenterClass::RESPONSE_NONE) {
+				_netresponse = Lobby_Response_Identifier(screen.Response);
+				screen.Response = UILobbyPresenterClass::RESPONSE_NONE;
+			}
+		}
 
-		if (answer == UI_NET_CANCEL) {
+		//.....................................................................
+		//	-1 = user selected Cancel
+		//.....................................................................
+		if (_netresponse == IDCANCEL) {
 			Session.Write_MultiPlayer_Settings();
-			if (Net2LobbyPhase == NET2_LOBBY_GAME_LIST) {
+			if (Net2LobbyScreenID() == IDD_MPLAYER_GAME_LIST) {
 				if (JoinState > JOIN_NOTHING) {
 					Unjoin_Game(CurGame);
 					Ipx.Service();
 				}
-				Net2_Close_Lobby();
+				UI_Lobby_Close_Views();
 				Clear_Vector(&Session.Players);
 				Clear_Vector(&Session.Games);
 				Clear_Vector(&Session.Chat);
 				Session.NetOpen = false;
 				Ipx.Service();
+				UI_Set_Lobby_Screen(NULL);
 				return(false);
 			}
 
-			if (Net2LobbyPhase == NET2_LOBBY_HOST) {
+			if (Net2LobbyScreenID() == IDD_MPLAYER_HOST) {
 				Unjoin_Game(CurGame);
 				JoinState = JOIN_NOTHING;
-				delete MultiplayerMapPreview;
-				MultiplayerMapPreview = NULL;
-				Net2_Show_Lobby(NET2_LOBBY_GAME_LIST);
+				Lobby_Open_Screen(UILobbyPresenterClass::SCREEN_GAME_LIST);
 				Send_Join_Queries(false, false, true, false);
 			}
 
-			if (Net2LobbyPhase == NET2_LOBBY_GUEST) {
+			if (Net2LobbyScreenID() == IDD_MPLAYER_GUEST) {
+				//...............................................................
+				// If we're joined to a game, make extra sure the other players in
+				//	that game know I'm exiting; send my SIGN_OFF as an ack-required
+				// packet.  Don't send this to myself (index 0).
+				//...............................................................
 				if (JoinState == JOIN_CONFIRMED) {
 					Unjoin_Game(CurGame);
 					JoinState = JOIN_NOTHING;
 				} else {
+					//...............................................................
+					// If I'm not joined to a game, send a SIGN_OFF to all players
+					// in my Chat vector (but not to myself, index 0)
+					//...............................................................
 					GlobalPacketType gpacket;
 					memset(&gpacket, 0, sizeof(gpacket));
 					gpacket.Command = NET_SIGN_OFF;
@@ -829,9 +743,15 @@ bool Net2Remote_Connect(void)
 						Call_Back();
 					}
 
+					//............................................................
+					// Now broadcast a SIGN_OFF just to be thorough
+					//............................................................
 					Ipx.Send_Global_Message(&gpacket, sizeof(gpacket), 0, 0);
 				}
 
+				//.....................................................................
+				// Wait for all the ACK's to come in.
+				//.....................................................................
 				CDTimerClass<SystemTimerClass> timeout = TIMER_SECOND * 10;
 				while (Ipx.Global_Num_Send() > 0) {
 					if (Ipx.Service() == 0) {
@@ -845,123 +765,299 @@ bool Net2Remote_Connect(void)
 
 				Session.GameName[0] = '\0';
 				JoinState = JOIN_NOTHING;
-				Net2_Close_Lobby();
+				_netresponse = 0;
 				CurGame = 0;
 				Clear_Vector(&Session.Players);
-				Net2_Show_Lobby(NET2_LOBBY_GAME_LIST);
+				Lobby_Open_Screen(UILobbyPresenterClass::SCREEN_GAME_LIST);
 			}
 		}
 
-		if (answer == UI_NET_STARTED && Net2LobbyPhase == NET2_LOBBY_GUEST) {
-			Net2_Close_Lobby();
-			delete MultiplayerMapPreview;
-			MultiplayerMapPreview = NULL;
+		//.....................................................................
+		//	0 = user has joined an existing game; save values & return
+		//.....................................................................
+		if (_netresponse == IDC_GAMELIST_JOIN) {
+			Session.NetStealth = false;
+			Session.Write_MultiPlayer_Settings();
 
-			PregameSetup();
-
-			if (Session.CommProtocol == COMM_PROTOCOL_MULTI_E_COMP) {
-				NetTiming::TimingSettings const initial = NetTiming::Settings_For_Rung(NetTiming::INITIAL_TIMING_RUNG);
-				Session.FrameSendRate = initial.FrameSendRate;
-				Session.MaxAhead = initial.MaxAhead;
-			} else {
-				Session.FrameSendRate = DEFAULT_FRAME_SEND_RATE;
-				Session.MaxAhead = std::max(((int)Ipx.Global_Response_Time() / 8), NETWORK_MIN_MAX_AHEAD);
+			if (Request_To_Join(CurGame)) {
+				JoinState = JOIN_WAIT_CONFIRM;
 			}
-
-			break;
 		}
 
-		if (answer == UI_NET_GO) {
-			Net2GameStarted = 1;
+		//.....................................................................
+		//	1 = user requests New Network Game
+		//.....................................................................
+		if (_netresponse == IDC_GAMELIST_NEW) { /// Net_New_Dialog maybe?
 
-			PumpGameopts(true, true);
+			bool ok = true;
 
-			if (MultiplayerMapPreview != NULL) {
-				delete MultiplayerMapPreview;
-				MultiplayerMapPreview = NULL;
+			//...............................................................
+			// Force user to enter a name
+			//...............................................................
+			if (strlen(Session.Handle) < 1) {
+				ODMessageBox(Fetch_String(TXT_NAME_BLANK), 0, Net2Callback);
+				ok = false;
 			}
 
-			PregameSetup();
-
-			if (Session.CommProtocol == COMM_PROTOCOL_MULTI_E_COMP) {
-				NetTiming::TimingSettings const initial = NetTiming::Settings_For_Rung(NetTiming::INITIAL_TIMING_RUNG);
-				Session.FrameSendRate = initial.FrameSendRate;
-				Session.MaxAhead = initial.MaxAhead;
-			} else {
-				Session.FrameSendRate = DEFAULT_FRAME_SEND_RATE;
-				Session.MaxAhead = std::max(((int)Ipx.Global_Response_Time() / 8), NETWORK_MIN_MAX_AHEAD);
+			//...............................................................
+			// Ensure name is unique
+			//...............................................................
+			for (int i = 0; i < Session.Games.Count(); i++) {
+				if (ok && !strcmp(Session.Games[i]->Name, Session.Handle)) {
+					ODMessageBox(Fetch_String(TXT_GAMENAME_MUSTBE_UNIQUE), 0, Net2Callback);
+					ok = false;
+					break;
+				}
 			}
 
-			Ipx.Set_Timing(std::max<unsigned>(TIMER_SECOND / 2, (unsigned int)Ipx.Global_Response_Time() + 2), (unsigned int)-1, 10 * TIMER_SECOND);
+			if (ok) {
+				//...............................................................
+				// Save player & game name
+				//...............................................................
+				strcpy(Session.GameName, Session.Handle);
 
-			GlobalPacketType gpacket;
-			memset(&gpacket, 0, sizeof(gpacket));
-			gpacket.Command = NET_GO;
-			gpacket.ResponseTime.OneWay = Session.MaxAhead;
-			for (int i = 1; i < Session.Players.Count(); i++) {
-				Ipx.Send_Global_Message(&gpacket, sizeof(gpacket), 1, &(Session.Players[i]->Address));
+				Session.NetOpen = true;
+				Session.NetStealth = false;
+				Session.Options.ScenarioIndex = 0;
+				Session.PlayingAgainstVersion = VerNum.Version_Number();
+				Set_Scenario_Info_From_Index(Session.Options.ScenarioIndex);
+
+				_netresponse = 0;
+
+				//------------------------------------------------------------------------
+				// Clear the list of players
+				//------------------------------------------------------------------------
+				Clear_Vector(&Session.Players);
+
+				//------------------------------------------------------------------------
+				// Add myself to the list, and to the Players vector.
+				//------------------------------------------------------------------------
+				NodeNameType * who = new NodeNameType;
+				strcpy(who->Name, Session.Handle);
+				strcpy(who->Player.Serial, SerialNumber);
+				who->Player.House = Session.House;
+				who->Player.Color = Session.ColorIdx;
+				Session.Players.Add(who);
+
+				JoinState = JOIN_CONFIRMED;
+
+				NodeNameType * game = new NodeNameType;
+				strcpy(game->Name, Session.Handle);
+				game->Address = Session.GAddress;
+				game->Game.IsOpen = true;
+				game->Game.LastTime = TickCount;
+				game->Game.Addon = Addon_Enabled(ADDON_FIRESTORM);
+				Session.Games.Add(game);
+
+				CurGame = Session.Games.Count() - 1;
+
+				//..................................................................
+				//	Pop up the New Network Game dialog; if user selects OK, return
+				//	'true'; otherwise, return to the Join Dialog.
+				//..................................................................
+				Lobby_Open_Screen(UILobbyPresenterClass::SCREEN_HOST);
 			}
+		}
 
-			CDTimerClass<SystemTimerClass> timeout = TIMER_SECOND * 20;
-			while (Ipx.Global_Num_Send() > 0 && !timeout) {
-				Call_Back();
-			}
+		if (_netresponse != 1 || Net2LobbyScreenID() != IDD_MPLAYER_GUEST) {
+			if (_netresponse == IDC_GO) {
+				Net2GameStarted = 0;
+				Session.Write_MultiPlayer_Settings();
+				if (_netresponse == IDC_GO) {
 
-			int responses[MAX_PLAYERS];
-			memset(responses, 0, sizeof(responses));
-			int num_responses = 0;
-			bool send_scenario = false;
-			DebugString("About to wait for 'GO' response.\n");
-			CDTimerClass<SystemTimerClass> response_timer;    // timeout timer for waiting for responses
-			response_timer = TIMER_SECOND * 10;               // Wait for 10 seconds. If we dont hear by then assume someone crashed
+					//...............................................................
+					//	If there are at least 2 players, go ahead & play; error otherwise
+					//...............................................................
+					if (Session.Players.Count() == 1) {
+						PMessagePrintf(-1, Fetch_String(TXT_ONLY_ONE));
+						_netresponse = 0;
+						screen.CanStart = true;
+						Net2GameStarted = false;
+					}
 
-			do {
-				Call_Back();
-				int retcode = Ipx.Get_Global_Message(&Session.GPacket, sizeof(Session.GPacket), &Session.GPacketlen, &Session.GAddress, &Session.GProductID);
-				if (retcode && Session.GProductID == IPXGlobalConnClass::OPENTS) {
-					for (int i = 1; i < Session.Players.Count(); i++) {
-						if (Session.Players[i]->Address == Session.GAddress) {
-							if (!responses[i]) {
-								if (Session.GPacket.Command == NET_REQ_SCENARIO) {
-									DebugString("Received REQ_SCENARIO packet.\n");
-									responses[i] = Session.GPacket.Command;
-									send_scenario = true;
-									num_responses++;
-								}
-								if (Session.GPacket.Command == NET_READY_TO_GO) {
-									DebugString("Received READY_TO_GO packet.\n");
-									responses[i] = Session.GPacket.Command;
-									num_responses++;
-								}
+					if (_netresponse == IDC_GO) {
+						for (int i = 0; i < Session.Players.Count(); i++) {
+							if (Session.Players[i]->Player.Status == 0) {
+								PMessagePrintf(-1, Fetch_String(TXT_ACCEPTFIRST));
+								_netresponse = 0;
+								screen.CanStart = true;
+								Net2GameStarted = false;
+										break;
 							}
 						}
 					}
 				}
-			} while (num_responses < Session.Players.Count() - 1 && response_timer);
+			}
+		} else {
 
-			if (send_scenario) {
-				memset(Session.ScenarioRequests, 0, sizeof(Session.ScenarioRequests));
-				Session.RequestCount = 0;
-				for (int i = 1; i < Session.Players.Count(); i++) {
-					if (responses[i] == NET_REQ_SCENARIO) {
-						Session.ScenarioRequests[Session.RequestCount++] = i;
-					}
-				}
-				Send_Remote_File(Scen->ScenarioName, false, true);
+			/*
+			 * The guest accepted the host's "go" -- tear down the dialogs, run
+			 * the pregame setup, compute the packet timing and leave the loop.
+			 */
+			UI_Lobby_Close_Views();
+			_netresponse = 0;
+
+			PregameSetup();
+
+			//.....................................................................
+			// Compute frame delay value for packet transmissions:
+			// - Divide global channel's response time by 8 (2 to convert to 1-way
+			//	  value, 4 more to convert from ticks to frames)
+			//.....................................................................
+			Session.LatencyFudge = 0;
+			Session.PrecalcMaxAhead = 0;
+			Session.PrecalcDesiredFrameRate = 0;
+			Session.FrameSendRate = 3;
+			if (Session.CommProtocol == COMM_PROTOCOL_MULTI_E_COMP) {
+				Session.MaxAhead = std::max<unsigned int>(((((Ipx.Global_Response_Time() / 8) + (Session.FrameSendRate - 1)) / Session.FrameSendRate) * Session.FrameSendRate), NETWORK_MIN_MAX_AHEAD * 3);
+			} else {
+				Session.MaxAhead = std::max(((int)Ipx.Global_Response_Time() / 8), NETWORK_MIN_MAX_AHEAD);
 			}
 
-			Ipx.Set_Timing(std::max<unsigned>(Ipx.Global_Response_Time() + 2, TIMER_SECOND / 2), (unsigned int)-1, std::max<unsigned>(2 * TIMER_SECOND, Ipx.Global_Response_Time() * 8));
-
-			Hide_Mouse();
-			Draw_Menu_Background();
-			Show_Mouse();
-			Net2_Close_Lobby();
 			break;
+		}
+
+		// The AI player count this check adds in has always been zero: it is read from the
+		// game list dialog, whose template carries no IDC_AIPLAYERS, so the track bar it asks
+		// is not there to answer. Preserved rather than repaired, and reported separately.
+		int const ai_players = 0;
+
+		int waypoints = RandomMapWaypointCount(Session.Options.ScenarioIndex);
+		if (waypoints < ai_players + Session.Players.Count()) {
+			PMessagePrintf(-1, Fetch_String(TXT_SCENARIO_TOO_SMALL));
+			screen.CanStart = true;
+			Net2GameStarted = false;
+			_netresponse = 0;
+		} else {
+			if (_netresponse != IDC_GO) {
+
+				/*
+				 * Not the GO button -- there is nothing to do this pass, so reset
+				 * the response and fall back through the main message loop.
+				 */
+				_netresponse = 0;
+
+			} else {
+				Net2GameStarted = 1;
+
+				PumpGameopts(true, true);
+
+				if (MultiplayerMapPreview != NULL) {
+					delete MultiplayerMapPreview;
+					MultiplayerMapPreview = NULL;
+				}
+
+				PregameSetup();
+
+				//.....................................................................
+				// Compute frame delay value for packet transmissions:
+				// - Divide global channel's response time by 8 (2 to convert to 1-way
+				//	  value, 4 more to convert from ticks to frames)
+				//.....................................................................
+				Session.FrameSendRate = 3;
+				Session.LatencyFudge = 0;
+				Session.PrecalcMaxAhead = 0;
+				Session.PrecalcDesiredFrameRate = 0;
+				if (Session.CommProtocol == COMM_PROTOCOL_MULTI_E_COMP) {
+					Session.MaxAhead = std::max<unsigned int>(((((Ipx.Global_Response_Time() / 8) + (Session.FrameSendRate - 1)) / Session.FrameSendRate) * Session.FrameSendRate), NETWORK_MIN_MAX_AHEAD * 3);
+				} else {
+					Session.MaxAhead = std::max(((int)Ipx.Global_Response_Time() / 8), NETWORK_MIN_MAX_AHEAD);
+				}
+
+				Ipx.Set_Timing(std::max<unsigned>(TIMER_SECOND / 2, (unsigned int)Ipx.Global_Response_Time() + 2), (unsigned int)-1, 10 * TIMER_SECOND);
+
+				//.....................................................................
+				// Send all players the NET_GO packet.  Wait until all ACK's have been
+				// received.
+				//.....................................................................
+				GlobalPacketType gpacket;
+				memset(&gpacket, 0, sizeof(gpacket));
+				gpacket.Command = NET_GO;
+				gpacket.ResponseTime.OneWay = Session.MaxAhead;
+				for (int i = 1; i < Session.Players.Count(); i++) {
+					Ipx.Send_Global_Message(&gpacket, sizeof(gpacket), 1, &(Session.Players[i]->Address));
+				}
+
+				//.....................................................................
+				// Wait for all the ACK's to come in.
+				//.....................................................................
+				CDTimerClass<SystemTimerClass> timeout = TIMER_SECOND * 20;
+				while (Ipx.Global_Num_Send() > 0 && !timeout) {
+					Call_Back();
+				}
+
+				/*
+				** Wait for the go responses from each player in case someone needs the scenario
+				** file to be sent.
+				*/
+				int responses[MAX_PLAYERS];
+				memset(responses, 0, sizeof(responses));
+				int num_responses = 0;
+				bool send_scenario = false;
+				DebugString("About to wait for 'GO' response.\n");
+				CDTimerClass<SystemTimerClass> response_timer;    // timeout timer for waiting for responses
+				response_timer = TIMER_SECOND * 10;               // Wait for 10 seconds. If we dont hear by then assume someone crashed
+
+				do {
+					Call_Back();
+					int retcode = Ipx.Get_Global_Message(&Session.GPacket, sizeof(Session.GPacket), &Session.GPacketlen, &Session.GAddress, &Session.GProductID);
+					if (retcode && Session.GProductID == IPXGlobalConnClass::COMMAND_AND_CONQUER2) {
+						for (int i = 1; i < Session.Players.Count(); i++) {
+							if (Session.Players[i]->Address == Session.GAddress) {
+								if (!responses[i]) {
+									if (Session.GPacket.Command == NET_REQ_SCENARIO) {
+										DebugString("Received REQ_SCENARIO packet.\n");
+										responses[i] = Session.GPacket.Command;
+										send_scenario = true;
+										num_responses++;
+									}
+									if (Session.GPacket.Command == NET_READY_TO_GO) {
+										DebugString("Received READY_TO_GO packet.\n");
+										responses[i] = Session.GPacket.Command;
+										num_responses++;
+									}
+								}
+							}
+						}
+					}
+				} while (num_responses < Session.Players.Count() - 1 && response_timer);
+
+				/*
+				** If one of the machines requested that the scenario be sent then send it.
+				*/
+				if (send_scenario) {
+					memset(Session.ScenarioRequests, 0, sizeof(Session.ScenarioRequests));
+					Session.RequestCount = 0;
+					for (int i = 1; i < Session.Players.Count(); i++) {
+						if (responses[i] == NET_REQ_SCENARIO) {
+							Session.ScenarioRequests[Session.RequestCount++] = i;
+						}
+					}
+					Send_Remote_File(Scen->ScenarioName, false, true);
+				}
+
+				//------------------------------------------------------------------------
+				// Init network timing values, using previous response times as a measure
+				// of what our retry delta & timeout should be.
+				//------------------------------------------------------------------------
+				Ipx.Set_Timing(std::max<unsigned>(Ipx.Global_Response_Time() + 2, TIMER_SECOND / 2), (unsigned int)-1, std::max<unsigned>(2 * TIMER_SECOND, Ipx.Global_Response_Time() * 8));
+
+				//------------------------------------------------------------------------
+				// Restore screen
+				//------------------------------------------------------------------------
+				Hide_Mouse();
+				Draw_Menu_Background();
+				Show_Mouse();
+				UI_Lobby_Close_Views();
+				break;
+			}
 		}
 	}
 
 	Session.NetOpen = false;
 	Session.Write_MultiPlayer_Settings();
+	UI_Lobby_Close_Views();
+	UI_Set_Lobby_Screen(NULL);
 	return(true);
 
 } /* end of Remote_Connect */
@@ -1046,6 +1142,7 @@ static int Request_To_Join(int join_index)
 
 	Session.GPacket.Command = NET_QUERY_JOIN;
 	strcpy (Session.GPacket.Name, Session.Handle);
+	strcpy (Session.GPacket.Serial, SerialNumber);
 	Session.GPacket.PlayerInfo.House = Session.House;
 	Session.GPacket.PlayerInfo.Color = Session.ColorIdx;
 	Session.GPacket.PlayerInfo.MinVersion = VerNum.Min_Version();
@@ -1061,8 +1158,6 @@ static int Request_To_Join(int join_index)
 	DebugString("BuildNumber = %ld\n", Build_Number());
 	DebugString("RuleINI ID = %lX\n", RuleINI->Get_Unique_ID());
 	DebugString("FSRuleINI = %lX\n", FSRuleINI.Get_Unique_ID());
-	DebugString("MPRuleINI = %lX\n", MPRuleINI.Get_Unique_ID());
-	DebugString("FSMPRuleINI = %lX\n", FSMPRuleINI.Get_Unique_ID());
 
 	Ipx.Send_Global_Message(&Session.GPacket, sizeof(GlobalPacketType), 1, &(Session.Games[CurGame]->Address));
 
@@ -1187,7 +1282,7 @@ static void Unjoin_Game(int game_index)
  *   02/14/1995 BR : Created.                                                                  *
  *   04/15/1995 BRR : Created.                                                                 *
  *=============================================================================================*/
-static void Send_Join_Queries(int gamenow, int playernow, int chatnow, int init)
+void Send_Join_Queries(int gamenow, int playernow, int chatnow, int init)
 {
 	GlobalPacketType packet = {};
 
@@ -1221,7 +1316,7 @@ static void Send_Join_Queries(int gamenow, int playernow, int chatnow, int init)
 	if (!game_timer || gamenow) {
 
 		game_timer = GAME_QUERY_TIME;
-		if ((Net2LobbyPhase != NET2_LOBBY_HOST) || gamenow) {
+		if ((Net2LobbyScreenID() != IDD_MPLAYER_HOST) || gamenow) {
 			memset (&packet, 0, sizeof(GlobalPacketType));
 
 			packet.Command = NET_QUERY_GAME;
@@ -1344,6 +1439,7 @@ bool Process_Global_Packet(GlobalPacketType *packet, IPXAddressClass *address)
 
 		mypacket.Command = NET_ANSWER_PLAYER;
 		strcpy(mypacket.Name, Session.Handle);
+		strcpy(mypacket.Serial, SerialNumber);
 		mypacket.PlayerInfo.House = Session.House;
 		mypacket.PlayerInfo.Color = Session.ColorIdx;
 		mypacket.PlayerInfo.NameCRC = Compute_Name_CRC(Session.GameName);
@@ -1355,6 +1451,19 @@ bool Process_Global_Packet(GlobalPacketType *packet, IPXAddressClass *address)
 	return(false);
 
 }	/* end of Process_Global_Packet */
+
+
+static NetGlobal::RejectionCounters LobbyPacketRejections;
+
+
+/// <summary>Records a rejected lobby global packet.</summary>
+static void Record_Lobby_Packet_Rejection(NetGlobal::DecodeError error)
+{
+	NetGlobal::RejectionRecord const record = LobbyPacketRejections.Record(error);
+	if (record.ShouldLog) {
+		DebugString("Lobby global packet drop [%s]: %u\n", NetGlobal::Error_Name(error), record.Count);
+	}
+}
 
 
 /***********************************************************************************************
@@ -1404,6 +1513,9 @@ static void Get_Join_Responses(void)
 	int found;
 	RejectType why;
 	char txt[80];
+	bool display_users = false;
+	bool display_games = false;
+	HWND dialog;
 	int resend;
 	unsigned int version;              // version # to use
 
@@ -1412,8 +1524,22 @@ static void Get_Join_Responses(void)
 	//------------------------------------------------------------------------
 	for (Call_Back(); (rc = Ipx.Get_Global_Message (&Session.GPacket, sizeof(Session.GPacket),
 		&Session.GPacketlen, &Session.GAddress, &Session.GProductID)) != 0; Call_Back()) {
-		if (Session.GProductID != IPXGlobalConnClass::OPENTS) {
+		if (Session.GProductID != IPXGlobalConnClass::COMMAND_AND_CONQUER2) {
 			continue;
+		}
+
+		NetGlobal::DecodeError const admission = NetGlobal::Validate_Lobby_Packet(Session.GPacket, static_cast<std::size_t>(Session.GPacketlen));
+		if (admission != NetGlobal::DecodeError::NONE) {
+			Record_Lobby_Packet_Rejection(admission);
+			continue;
+		}
+
+		if (Session.GPacket.Command == NET_QUERY_JOIN || Session.GPacket.Command == NET_ANSWER_PLAYER
+			|| Session.GPacket.Command == NET_CONFIRM_JOIN) {
+			if (!Lobby_Seat_Is_Valid(Session.GPacket.PlayerInfo.House, Session.GPacket.PlayerInfo.Color)) {
+				Record_Lobby_Packet_Rejection(NetGlobal::DecodeError::INVALID_HOUSE);
+				continue;
+			}
 		}
 
 		//------------------------------------------------------------------------
@@ -1425,14 +1551,14 @@ static void Get_Join_Responses(void)
 		}
 
 		if (Session.GPacket.Command==NET_PREVIEW_MODE) {
-			if (Net2LobbyPhase == NET2_LOBBY_GUEST) {
+			if (Net2LobbyScreenID() == IDD_MPLAYER_GUEST) {
 				Receive_Random_Map_Preview();
 			}
 			continue;
 		}
 
 		if (Session.GPacket.Command==NET_REQ_PREVIEW) {
-			if (Net2LobbyPhase == NET2_LOBBY_HOST) {
+			if (Net2LobbyScreenID() == IDD_MPLAYER_HOST) {
 				Send_Preview_To_Guests();
 			}
 			continue;
@@ -1456,6 +1582,7 @@ static void Get_Join_Responses(void)
 					//...............................................................
 					Session.Games[i]->Game.LastTime = TickCount;
 					if (Session.Games[i]->Game.IsOpen != Session.GPacket.GameInfo.IsOpen) {
+						display_games = true;
 						Session.Games[i]->Game.IsOpen = Session.GPacket.GameInfo.IsOpen;
 
 						//............................................................
@@ -1527,6 +1654,8 @@ static void Get_Join_Responses(void)
 					Sound_Effect(Rule->GameForming);
 				}
 
+				display_users = true;
+				display_games = true;
 			}
 			continue;
 		}
@@ -1547,7 +1676,11 @@ static void Get_Join_Responses(void)
 				// house into the existing entry, in case they've changed it without
 				//	our knowledge; set the 'found' flag so we won't create a new entry.
 				//..................................................................
-				if (Session.Players[i]->Address==Session.GAddress) {
+				// The name settles it as well as the address, because the join path
+				// keys on the name and refuses a duplicate one, so a player already
+				// on the roster is this player however many addresses he answers from.
+				if (Session.Players[i]->Address==Session.GAddress
+					|| !strcmp(Session.Players[i]->Name, Session.GPacket.Name)) {
 					found = 1;
 					break;
 				}
@@ -1579,6 +1712,7 @@ static void Get_Join_Responses(void)
 				//..................................................................
 				who = new NodeNameType;
 				UTF8::Copy(who->Name, sizeof(who->Name), Session.GPacket.Name);
+				UTF8::Copy(who->Player.Serial, sizeof(who->Player.Serial), Session.GPacket.Serial);
 				who->Address = Session.GAddress;
 				who->Player.House = Session.GPacket.PlayerInfo.House;
 				who->Player.Color = Session.GPacket.PlayerInfo.Color;
@@ -1599,10 +1733,14 @@ static void Get_Join_Responses(void)
 					NodeNameType * player = Session.Players[i];
 					if (strcmp(player->Name,Session.GameName) && player->Player.Status != 0) {
 						player->Player.Status = 0;
+						if (Lobby_Screen() != NULL) {
+							Lobby_Screen()->CanAccept = true;
+						}
 					}
 				}
 
 				DebugString("New Player");
+				display_users = true;
 
 				//..................................................................
 				// If this player has joined our game, play a special sound.
@@ -1621,7 +1759,7 @@ static void Get_Join_Responses(void)
 		if (Session.GPacket.Command==NET_CONFIRM_JOIN) {
 			if ( JoinState != JOIN_CONFIRMED) {
 				JoinState = JOIN_CONFIRMED;
-				strcpy (Session.GameName, Session.GPacket.Name);
+				UTF8::Copy(Session.GameName, sizeof(Session.GameName), Session.GPacket.Name);
 				Session.House = Session.GPacket.PlayerInfo.House;
 				Session.ColorIdx = Session.GPacket.PlayerInfo.Color;
 
@@ -1637,8 +1775,9 @@ static void Get_Join_Responses(void)
 				Session.Players.Add (who);
 
 				Net2IsGameListActive = false;
-				_netresponse = UI_NET_NONE;
-				Net2_Show_Lobby(NET2_LOBBY_GUEST);
+				_netresponse = 0;
+				Lobby_Open_Screen(UILobbyPresenterClass::SCREEN_GUEST);
+				display_users = true;
 
 				Send_Join_Queries(1, 1, 1, 0);
 			}
@@ -1689,6 +1828,7 @@ static void Get_Join_Responses(void)
 				Net2IsGameListActive = true;
 				JoinState = JOIN_REJECTED;
 				why = REJECT_BY_OWNER;
+				display_users = true;
 			}
 			//.....................................................................
 			// If we're waiting for confirmation & got rejected, tell the user why
@@ -1725,11 +1865,14 @@ static void Get_Join_Responses(void)
 				else if (why==REJECT_DISBANDED) {
 					item = (char *)Fetch_String(TXT_GAME_CANCELLED);
 				}
-				if (item) {
-					UI_Network_Message_Box(item, UI_NETWORK_MESSAGE_OK, Net2Callback);
+				else if (why==REJECT_DUPLICATE_SERIAL) {
+					item = (char *)Fetch_String(TXT_SERIAL_DUP);
 				}
-				if (Net2LobbyPhase != NET2_LOBBY_GAME_LIST) {
-					_netresponse = UI_NET_CANCEL;
+				if (item) {
+					ODMessageBox(item, 0, Net2Callback);
+				}
+				if ( Net2LobbyScreenID() != IDD_MPLAYER_GAME_LIST ) {
+					Net2AnswerLobby(IDCANCEL);
 				}
 				Send_Join_Queries (0, 0, 1, 0);
 			}
@@ -1764,6 +1907,9 @@ static void Get_Join_Responses(void)
 						tok = strtok(opts, ",");
 						if (tok) {
 							newhouse = atol(tok);
+							if (newhouse < 0 || newhouse >= HouseTypes.Count()) {
+								newhouse = oldhouse;
+							}
 							Session.Players[i]->Player.House = newhouse;
 						}
 
@@ -1777,6 +1923,7 @@ static void Get_Join_Responses(void)
 							Session.Players[i]->Player.Color = newcolor;
 						}
 						if (oldcolor != newcolor || oldhouse != newhouse) {
+							display_users = true;
 							PumpGameopts(true, 0);
 						}
 					}
@@ -1815,8 +1962,8 @@ static void Get_Join_Responses(void)
 					//...............................................................
 					if (i==CurGame) {
 						Clear_Vector (&Session.Players);
-						if (Net2LobbyPhase == NET2_LOBBY_GUEST) {
-							_netresponse = UI_NET_CANCEL;
+						if (Net2LobbyScreenID() != IDD_MPLAYER_GAME_LIST && Net2LobbyScreenID() == IDD_MPLAYER_GUEST) {
+							Net2AnswerLobby(2);
 						}
 					}
 
@@ -1850,6 +1997,7 @@ static void Get_Join_Responses(void)
 					if (CurGame > i) {
 						CurGame--;
 					}
+					display_games = true;
 					Send_Join_Queries(0, 1, 1, 0);
 				}
 			}
@@ -1907,10 +2055,14 @@ static void Get_Join_Responses(void)
 					NodeNameType * player = Session.Players[i];
 					if (strcmp(player->Name,Session.GameName) && player->Player.Status != 0) {
 						player->Player.Status = 0;
+						if (Lobby_Screen() != NULL) {
+							Lobby_Screen()->CanAccept = true;
+						}
 					}
 				}
 			}
 
+			display_users = true;
 			continue;
 		}
 
@@ -1919,30 +2071,14 @@ static void Get_Join_Responses(void)
 		//------------------------------------------------------------------------
 		else if (Session.GPacket.Command==NET_GO || Session.GPacket.Command==NET_LOADGAME) {
 			if ( JoinState==JOIN_CONFIRMED) {
-				if (Session.GPacket.Command == NET_GO && Session.CommProtocol == COMM_PROTOCOL_MULTI_E_COMP) {
-					int const max_ahead = Session.GPacket.ResponseTime.OneWay;
-					if (max_ahead < 0) {
-						continue;
-					}
-
-					NetTiming::TimingSettings const initial = NetTiming::Settings_For_Rung(NetTiming::INITIAL_TIMING_RUNG);
-					NetTiming::TimingSettings const received{initial.FrameSendRate, static_cast<unsigned int>(max_ahead)};
-					if (!NetTiming::Timing_Settings_Are_Valid(received) || received != initial) {
-						continue;
-					}
-
-					Session.FrameSendRate = received.FrameSendRate;
-					Session.MaxAhead = received.MaxAhead;
-				} else {
-					Session.MaxAhead = Session.GPacket.ResponseTime.OneWay;
-				}
+				Session.MaxAhead = Session.GPacket.ResponseTime.OneWay;
 				Session.HostAddress = Session.GAddress;
 				Session.NumPlayers = Session.Players.Count();
-				_netresponse = UI_NET_STARTED;
+				Net2AnswerLobby(IDOK);
 				if (Session.GPacket.Command==NET_GO) {
 					JoinState = JOIN_GAME_START;
 					if (!Net2ReadyToGo(0)) {
-						_netresponse = UI_NET_CANCEL;
+						Net2AnswerLobby(2);
 						Net2GameStarted = false;
 					} else {
 						Net2GameStarted = true;
@@ -1975,8 +2111,11 @@ static void Get_Join_Responses(void)
 			//.....................................................................
 			else {
 				for (i = 0; i < Session.Chat.Count(); i++) {
-					if (Session.Chat[i]->Address==Session.GAddress) {
-						strcpy (Session.Chat[i]->Name, Session.GPacket.Name);
+					// The announcement names its sender, and that identifies the machine
+					// however many addresses its packets reach us from.
+					if (Session.Chat[i]->Chat.ID == Session.GPacket.Chat.ID
+						|| Session.Chat[i]->Address==Session.GAddress) {
+						UTF8::Copy(Session.Chat[i]->Name, sizeof(Session.Chat[i]->Name), Session.GPacket.Name);
 						Session.Chat[i]->Chat.LastTime = TickCount;
 						Session.Chat[i]->Chat.LastChance = 0;
 						Session.Chat[i]->Chat.Color = Session.GPacket.Chat.Color;
@@ -1995,11 +2134,13 @@ static void Get_Join_Responses(void)
 				who->Chat.LastTime = TickCount;
 				who->Chat.LastChance = 0;
 				who->Chat.Color = Session.GPacket.Chat.Color;
+				who->Chat.ID = Session.GPacket.Chat.ID;
 				Session.Chat.Add (who);
 			}
 
 			if (found) {
 				if (CurGame == 0) {
+					display_users = true;
 				}
 			}
 
@@ -2128,13 +2269,26 @@ static void Get_Join_Responses(void)
 				DebugString("BuildNumber = %ld\n", Build_Number());
 				DebugString("RuleINI ID = %lX\n", RuleINI->Get_Unique_ID());
 				DebugString("FSRuleINI = %lX\n", FSRuleINI.Get_Unique_ID());
-				DebugString("MPRuleINI = %lX\n", MPRuleINI.Get_Unique_ID());
-				DebugString("FSMPRuleINI = %lX\n", FSMPRuleINI.Get_Unique_ID());
 				if (Session.GPacket.PlayerInfo.CheatCheck != RulesID) { match = false; }
 				if (Session.GPacket.PlayerInfo.AICheatCheck != RulesClass::Get_AI_Unique_ID()) { match = false; }
 				if (Session.GPacket.PlayerInfo.ArtCheatCheck != ArtID) { match = false; }
 				if (Session.GPacket.PlayerInfo.BuildNumber != Build_Number()) { match = false; }
 			}
+			int dups = 0;
+			for (i = 0; i < Session.Players.Count(); i++) {
+				if (!strcmp(Session.Players[i]->Player.Serial, Session.GPacket.Serial)) {
+					dups++;
+				}
+			}
+
+			if (dups >= 2 && !resend) {
+				memset (&packet, 0, sizeof(GlobalPacketType));
+				packet.Command = NET_REJECT_JOIN;
+				packet.Reject.Why = (int)REJECT_DUPLICATE_SERIAL;
+				Ipx.Send_Global_Message (&packet, sizeof (GlobalPacketType), 1, &Session.GAddress);
+				continue;
+			}
+
 			/*
 			**	Don't allow joining if the rules.ini file doesn't appear to match.
 			*/
@@ -2196,6 +2350,7 @@ static void Get_Join_Responses(void)
 				UTF8::Copy(who->Name, sizeof(who->Name), Session.GPacket.Name);
 				who->Address = Session.GAddress;
 				who->Player.House = Session.GPacket.PlayerInfo.House;
+				UTF8::Copy(who->Player.Serial, sizeof(who->Player.Serial), Session.GPacket.Serial);
 
 				//..................................................................
 				//	Set player's color; if requested color isn't used, give it to him;
@@ -2224,6 +2379,7 @@ static void Get_Join_Responses(void)
 				packet.Command = NET_CONFIRM_JOIN;
 				strcpy(packet.Name,Session.Handle);
 				packet.PlayerInfo.House = who->Player.House;
+				display_users = true;
 				packet.PlayerInfo.Color = who->Player.Color;
 
 				Ipx.Send_Global_Message (&packet, sizeof (GlobalPacketType),
@@ -2254,8 +2410,18 @@ static void Get_Join_Responses(void)
 		}
 	}
 
+	if (display_users) {
+		Net2DisplayUsers();
+	}
+	if (display_games) {
+		Net2DisplayGameList();
+	}
+
 }	/* end of Get_Join_Responses */
 
+
+/// The load_game argument separates NET_GO from NET_LOADGAME, but both cases are treated
+/// alike here, so the argument is vestigial.
 
 /// <summary>
 /// Determines if this machine is ready for the game to begin.
@@ -2264,8 +2430,6 @@ static void Get_Join_Responses(void)
 /// join -- the player signs off rather than sit in a game it could never play. The
 /// network timing is primed from the measured response times before returning.
 /// </summary>
-/// <param name="load_game">Whether the host sent NET_LOADGAME rather than NET_GO. It is
-/// ignored; both are handled alike.</param>
 /// <returns>bool; Is this machine ready to go?</returns>
 bool Net2ReadyToGo(int load_game)
 {

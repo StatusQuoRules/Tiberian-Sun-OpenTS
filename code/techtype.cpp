@@ -44,7 +44,8 @@
 #include "voc.hh"
 
 #include <algorithm>
-#include <new.h>
+#include <new>
+#include "chaos.h"
 
 
 /***************************************************************************
@@ -101,7 +102,6 @@ TechnoTypeClass::TechnoTypeClass(char const * ininame, SpeedType speed) :
 	IsVehicleTransport(false),
 	SightRange(0),
 	Cost(0),
-	Soylent(-1),
 	Level(255),
 	Prerequisite(),
 	Risk(0),
@@ -200,10 +200,7 @@ TechnoTypeClass::TechnoTypeClass(char const * ininame, SpeedType speed) :
 	ZFudgeCliff(10),
 	ZFudgeColumn(5),
 	ZFudgeTunnel(10),
-	ZFudgeBridge(0),
-	Description(""),
-	CloakSound(VOC_NONE),
-	UncloakSound(VOC_NONE)
+	ZFudgeBridge(0)
 {
 	IsSentient = true;
 
@@ -321,7 +318,13 @@ int TechnoTypeClass::Time_To_Build(void) const
 int TechnoTypeClass::Cost_Of(HouseClass * house) const
 {
 	if (house != NULL) {
-		return(Raw_Cost() * house->CostBias);
+		int cost = Raw_Cost() * house->CostBias;
+		SideType side = V32_Infantry_Side(this, house);
+		if ((side == SIDE_NOD || side == SIDE_GDI) && strcmp(Name(), "E1") == 0) {
+			return(side == SIDE_NOD ? 50 : 100);
+		}
+		if (side == SIDE_NOD) cost /= 2;
+		return(cost);
 	}
 	return(Raw_Cost());
 }
@@ -480,16 +483,6 @@ bool TechnoTypeClass::Is_Two_Shooter(void) const
 }
 
 
-/// <summary>
-/// Does an EM pulse leave this type alone? An immune object still springs its paralyzed
-/// trigger event.
-/// </summary>
-bool TechnoTypeClass::Is_Immune_To_EMP(void) const
-{
-	return(IsImmuneToEMP.value_or(false));
-}
-
-
 /***********************************************************************************************
  * _Scale_To_256 -- Scales a 1..100 number into a 1..255 number.                               *
  *                                                                                             *
@@ -557,7 +550,14 @@ bool TechnoTypeClass::Read_INI(CCINIClass const & ini)
 		}
 		CollateralDamageCoefficient = ini.Get_Float(Name(), "CollateralDamageCoefficient", CollateralDamageCoefficient);
 
+		if (strcmp(Name(), "GAFSDF") == 0 || strcmp(Name(), "GAWALL") == 0 || strcmp(Name(), "NAWALL") == 0) {
+			ThreatRange = (CELL_LEPTON*5); /// 1280
+		}
+
 		IsExploding = ini.Get_Bool(Name(), "Explodes", IsExploding);
+		if (stricmp(Name(), "E2") == 0) {
+			IsExploding = true;
+		}
 
 		FlightLevel = ini.Get_Int(Name(), "FlightLevel", FlightLevel);
 		IsDropship = ini.Get_Bool(Name(), "IsDropship", IsDropship);
@@ -616,9 +616,6 @@ bool TechnoTypeClass::Read_INI(CCINIClass const & ini)
 		IsCloakable = ini.Get_Bool(Name(), "Cloakable", IsCloakable);
 		IsScanner = ini.Get_Bool(Name(), "Sensors", IsScanner);
 		PipScale = ini.Get_PipScaleType(Name(), "PipScale", PipScale);
-		if (ini.Is_Present(Name(), "MaxPips")) {
-			MaxPips = std::max(ini.Get_Int(Name(), "MaxPips", 0), 0);
-		}
 		Prerequisite = ini.Get_BuildingType_List(ini, IniName, "Prerequisite", Prerequisite);
 		SightRange = ini.Get_Int(Name(), "Sight", SightRange);
 		Level = ini.Get_Int(Name(), "TechLevel", Level);
@@ -627,7 +624,9 @@ bool TechnoTypeClass::Read_INI(CCINIClass const & ini)
 			MaxSpeed = MPHType(_Scale_To_256(maxspeed));
 		}
 		Cost = ini.Get_Int(Name(), "Cost", Cost);
-		Soylent = ini.Get_Int(Name(), "Soylent", Soylent);
+		if (strcmp(Name(), "GAFSDF") == 0 || strcmp(Name(), "GAWALL") == 0 || strcmp(Name(), "NAWALL") == 0) {
+			Cost = 250;
+		}
 		MaxAmmo = ini.Get_Int(Name(), "Ammo", MaxAmmo);
 		Reward = Points = ini.Get_Int(Name(), "Points", Points);
 		Risk = ini.Get_Int(Name(), "ThreatPosed", Risk);
@@ -655,9 +654,6 @@ bool TechnoTypeClass::Read_INI(CCINIClass const & ini)
 		IsToProtect = ini.Get_Bool(Name(), "ToProtect", IsToProtect);
 		IsTiberiumHeal = ini.Get_Bool(Name(), "TiberiumHeal", IsTiberiumHeal);
 		IsImmuneToVeins = ini.Get_Bool(Name(), "ImmuneToVeins", IsImmuneToVeins);
-		if (ini.Is_Present(Name(), "ImmuneToEMP")) {
-			IsImmuneToEMP = ini.Get_Bool(Name(), "ImmuneToEMP", false);
-		}
 		IsAllowedToStartInMultiplayer = ini.Get_Bool(Name(), "AllowedToStartInMultiplayer", IsAllowedToStartInMultiplayer);
 		IsTargetLaser = ini.Get_Bool(Name(), "TargetLaser", IsTargetLaser);
 		IsHunterSeeker = ini.Get_Bool(Name(), "HunterSeeker", IsHunterSeeker);
@@ -677,9 +673,6 @@ bool TechnoTypeClass::Read_INI(CCINIClass const & ini)
 		TargetStrengthCoefficient = ini.Get_Float(Name(), "TargetStrengthCoefficient", TargetStrengthCoefficient == 0 ? Rule->TargetStrengthCoefficientDefault : TargetStrengthCoefficient);
 		TargetDistanceCoefficient = ini.Get_Float(Name(), "TargetDistanceCoefficient", TargetDistanceCoefficient == 0 ? Rule->TargetDistanceCoefficientDefault : TargetDistanceCoefficient);
 		SpecialThreatValue = ini.Get_Float(Name(), "SpecialThreatValue", SpecialThreatValue);
-		Description = ini.Get_String(Name(), "Description", Description.c_str());
-		CloakSound = ini.Get_VocType(Name(), "CloakSound", CloakSound);
-		UncloakSound = ini.Get_VocType(Name(), "UncloakSound", UncloakSound);
 
 		IsLeader = false;
 		if (Weapons[0].Weapon != NULL && Weapons[0].Weapon->Attack > 0) {
@@ -804,19 +797,19 @@ int TechnoTypeClass::Max_Pips(void) const
 {
 	switch (PipScale) {
 		case PIPSCALE_POWER:
-			return(MaxPips.value_or(10));
+			return(10);
 
 		case PIPSCALE_AMMO:
-			return(std::min(MaxAmmo, MaxPips.value_or(5)));
+			return(std::min(MaxAmmo, 5));
 
 		case PIPSCALE_TIBERIUM:
-			return(MaxPips.value_or(5));
+			return(5);
 
 		case PIPSCALE_PASSENGERS:
-			return(std::min(MaxPassengers, MaxPips.value_or(5)));
+			return(std::min(MaxPassengers, 5));
 
 		case PIPSCALE_CHARGE:
-			return(MaxPips.value_or(8));
+			return(8);
 	}
 	return(0);
 }
@@ -989,7 +982,6 @@ void TechnoTypeClass::Serialize(SaveStreamClass & stream)
 	stream.Serialize(DeployTime);
 	stream.Serialize(FireAngle);
 	stream.Serialize(PipScale);
-	stream.Serialize(MaxPips);
 	stream.Serialize(Dock);
 	stream.Serialize(DeploysInto);
 	stream.Serialize(UndeploysInto);
@@ -1010,7 +1002,6 @@ void TechnoTypeClass::Serialize(SaveStreamClass & stream)
 	stream.Serialize(IsVehicleTransport);
 	stream.Serialize(SightRange);
 	stream.Serialize(Cost);
-	stream.Serialize(Soylent);
 	stream.Serialize(FlightLevel);
 	stream.Serialize(Level);
 	stream.Serialize(Prerequisite);
@@ -1045,7 +1036,6 @@ void TechnoTypeClass::Serialize(SaveStreamClass & stream)
 	stream.Serialize(IsDamageSparks);
 	stream.Serialize(IsTargetLaser);
 	stream.Serialize(IsImmuneToVeins);
-	stream.Serialize(IsImmuneToEMP);
 	stream.Serialize(IsTiberiumHeal);
 	stream.Serialize(IsCloakStop);
 	stream.Serialize(IsTrain);
@@ -1087,9 +1077,6 @@ void TechnoTypeClass::Serialize(SaveStreamClass & stream)
 	stream.Serialize(ZFudgeColumn);
 	stream.Serialize(ZFudgeTunnel);
 	stream.Serialize(ZFudgeBridge);
-	stream.Serialize(Description);
-	stream.Serialize(CloakSound);
-	stream.Serialize(UncloakSound);
 }
 
 
@@ -1116,7 +1103,6 @@ void TechnoTypeClass::Compute_CRC(class CRCEngine & crc) const
 	crc(PhysicalSize);
 	crc(InitialMission);
 	crc(IsImmuneToVeins);
-	crc(Is_Immune_To_EMP());
 	crc(IsTiberiumHeal);
 	crc(IsTargetLaser);
 	crc(RollAngle);
@@ -1128,7 +1114,6 @@ void TechnoTypeClass::Compute_CRC(class CRCEngine & crc) const
 	crc(DeployTime);
 	crc(FireAngle);
 	crc(PipScale);
-	crc(Max_Pips());
 	crc(VoiceSelect.Count());
 	crc(VoiceMove.Count());
 	crc(VoiceAttack.Count());
@@ -1144,7 +1129,6 @@ void TechnoTypeClass::Compute_CRC(class CRCEngine & crc) const
 	crc(IsVehicleTransport);
 	crc(SightRange);
 	crc(Cost);
-	crc(Soylent);
 	crc(Level);
 	crc(Prerequisite.Count());
 	crc(Risk);
@@ -1191,9 +1175,6 @@ void TechnoTypeClass::Compute_CRC(class CRCEngine & crc) const
 	crc(IsManualReload);
 	crc(IsVisibleLoad);
 	crc(IsLightningRod);
-	crc(Description.c_str());
-	crc(CloakSound);
-	crc(UncloakSound);
 }
 
 

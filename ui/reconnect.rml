@@ -1,32 +1,27 @@
-<!--
-	*************************************************************************
-	                              O P E N  T S
-	*************************************************************************
-	SPDX-License-Identifier: GPL-3.0-or-later
-	Copyright 2026 OpenTS contributors
-
-	See LICENSE.md for applicable additional terms and warranty disclaimers.
--->
 <rml>
 <head>
 	<title>Waiting for players</title>
-	<link type="text/template" href="dialog.rml"/>
+	<link type="text/rcss" href="optionsbase.rcss"/>
+	<link type="text/rcss" href="lobbybase.rcss"/>
 	<link type="text/rcss" href="reconnect.rcss"/>
+	<link type="text/rcss" href="nod-theme.rcss"/>
 </head>
-<body template="dialog" data-model="reconnect">
-	<div id="seats">
-		<div class="seat" data-for="player : players">
-			<button data-event-click="queue('kick', it_index)">{{player.name}}</button>
-			<div class="gauge frame"><div class="fill" data-attr-id="'bar-' + it_index"></div></div>
+<body class="nod-menu" data-model="reconnect" data-event-keydown="key()">
+	<div id="dialog" class="panel">
+		<div class="seat" data-for="entry : seats" data-style-left="entry.left" data-style-top="entry.top">
+			<div class="button kick" data-event-click="kick(it_index)">{{ entry.name }}</div>
+			<div class="barframe">
+				<div class="bar" data-style-width="entry.width" data-style-background-color="entry.hex"></div>
+			</div>
 		</div>
+
+		<div class="caption" id="timeremaining">{{ timetext }}</div>
+
+		<div id="messages" class="log">
+			<div class="line" data-for="line : messages">{{ line }}</div>
+		</div>
+
+		<div class="button" id="cancel" data-event-click="press()">[[TXT_CANCEL]]</div>
 	</div>
-
-	<span id="timeremaining">{{timeremaining}}</span>
-
-	<div id="messages" class="list log"><div class="rows">
-		<div class="item" data-for="line : messages">{{line}}</div>
-	</div></div>
-
-	<button id="cancel" class="wide" data-event-click="queue('cancel')">[[TXT_CANCEL]]</button>
 </body>
 </rml>

@@ -17,6 +17,7 @@
 
 #include "_bench.h"
 #include "_command.h"
+#include "_keyboar.h"
 #include "_logic.h"
 #include "_map.h"
 #include "_palette.h"
@@ -24,9 +25,7 @@
 #include "_surface.h"
 #include "_tactica.h"
 #include "_timer.h"
-#include "_ui.h"
 #include "_xmouse.h"
-#include "audio/audioengine.h"
 #include "bench.h"
 #include "chat.h"
 #include "command.h"
@@ -34,10 +33,12 @@
 #include "data.h"
 #include "debug.h"
 #include "dialog.h"
+#include "audio/audioengine.h"
 #include "dsurface.h"
 #include "fog.h"
 #include "globals.h"
 #include "goptions.h"
+#include "hostclock.h"
 #include "ipxmgr.h"
 #include "language/language.h"
 #include "logic.h"
@@ -47,32 +48,29 @@
 #include "msgloop.h"
 #include "mstimer.h"
 #include "netdlg.h"
-#include "nettiming.h"
 #include "pcx.h"
 #include "queue.h"
 #include "rules.h"
 #include "savemgr.h"
 #include "scenario.h"
+#include "roam.h"
 #include "scheme.h"
 #include "session.h"
 #include "stats.h"
 #include "stimer.h"
 #include "surface.h"
 #include "tactical.h"
+#include "gscreen.h"
 #include "theme.h"
 #include "timer.h"
 #include "tracker.h"
-#include "ui/screens/diplomacy/uidiplomacy.h"
-#include "ui/uienginehost.h"
-#include "ui/uishell.h"
 #include "video.h"
+#include "ui/uishell.h"
 
 #include "bench.hh"
 #include "special.hh"
 
 #include <algorithm>
-#include <chrono>
-#include <thread>
 
 //
 // Special module globals for recording and playback
@@ -81,8 +79,9 @@ int TeamEvent = 0;			// 0 = no event, 1,2,3 = team event type
 int TeamNumber = 0;			// which team was selected? (1-9)
 
 void Message_Input(KeyNumType &input);
+static void Poll_Held_Scroll(void);
 void Sync_Delay(void);
-void Multiplayer_Debug_Print(void);
+void Multiplayer_Debug_Print(bool noframecheck);
 static void Do_Record_Playback(void);
 
 
@@ -162,65 +161,24 @@ void Motion_Capture(void)
 /// Handles the game losing the input focus.
 /// This routine parks the main loop while another application holds the focus, pumping
 /// the Windows message queue so that the game can be restored. A network game cannot
-/// afford to stall, so it pumps the queue once and lets play carry on regardless, and
-/// the SimulateWhileUnfocused option asks for the same of a solo or skirmish game.
+/// afford to stall, so it pumps the queue once and lets play carry on regardless.
 /// </summary>
 static void Check_For_Focus_Loss(void)
 {
-	bool parks = (Session.Type == GAME_NORMAL || Session.Type == GAME_SKIRMISH) && !Options.SimulateWhileUnfocused;
-
 	while (!GameInFocus) {
-		// A running game already sleeps in Sync_Delay, so a pause here would only slow it.
-		if (!parks) {
+		if (!Options.SimulateWhileUnfocused && (Session.Type == GAME_NORMAL || Session.Type == GAME_SKIRMISH)) {
+			Host_Sleep(500);
+			Windows_Message_Handler();
+		} else {
+			Host_Sleep(10);
 			Windows_Message_Handler();
 			break;
 		}
-		std::this_thread::sleep_for(std::chrono::milliseconds(10));
-		Windows_Message_Handler();
 	}
+	return;
 }
 
 bool InMainLoop = false;
-
-
-static void Finish_Decided_Game(void)
-{
-	UI_Diplomacy_Close();
-	Unlock_Scenario_Input();
-
-	if (Session.Type == GAME_INTERNET && !GameStatisticsPacketSent) {
-		if (WestwoodOnline_Tournament) {
-			Session.SawGameCompletion = true;
-		}
-		Register_Game_End_Time();
-		Send_Statistics_Packet();
-	}
-
-	bool const won = PlayerWins;
-	PlayerWins = false;
-	PlayerLoses = false;
-	PlayerRestarts = false;
-	PlayerAborts = false;
-	if (won) {
-		Do_Win();
-	} else {
-		Do_Lose();
-	}
-}
-
-
-/// <summary>
-/// The frame rate the loop is held to, or zero for no limit.
-/// </summary>
-static int Target_Frame_Rate(void)
-{
-	if (Session.Type == GAME_NORMAL || Session.Type == GAME_SKIRMISH) {
-		return((int)NetTiming::Solo_Game_Speed_Frame_Rate(Options.GameSpeed));
-	}
-
-	// A recording is played back as fast as possible.
-	return(Session.Play ? 0 : Session.DesiredFrameRate);
-}
 
 /***********************************************************************************************
  * Main_Loop -- This is the main game loop (as a single loop).                                 *
@@ -241,25 +199,33 @@ bool Main_Loop(void)
 	KeyNumType	input;					// Player input.
 	int x;
 	int y;
+	int framedelay;
 
 	//Mono_Set_Cursor(0,0);
 
 	if (!GameActive) {return(!GameActive);}
-
-	if (PlayerWins || PlayerLoses) {
-		if (UIShell.Screen_Shown()) {
-			return(true);
-		}
-		Finish_Decided_Game();
-		return(!GameActive);
-	}
 
 	InMainLoop = true;
 
 	/*
 	**	Call the focus loss handler
 	*/
+	#if 0
 	Check_For_Focus_Loss();
+	#else
+	while (!GameInFocus) {
+		if (!Options.SimulateWhileUnfocused && (Session.Type == GAME_NORMAL || Session.Type == GAME_SKIRMISH)) {
+			Host_Sleep(500);
+			Windows_Message_Handler();
+		} else {
+			Host_Sleep(10);
+			Windows_Message_Handler();
+			break;
+		}
+	}
+	#endif
+
+	Apply_Pending_Battlefield_View();
 
 	/*
 	**	Sync-bug trapping code
@@ -271,7 +237,7 @@ bool Main_Loop(void)
 	//
 	// Initialize our AI processing timer
 	//
-	Session.ProcessTimer = timeGetTime();/// TickCount;
+	Session.ProcessTimer = Host_Milliseconds();/// TickCount;
 
 	if (Session.TrapCheckHeap) {
 		Debug_Trap_Check_Heap = true;
@@ -298,22 +264,75 @@ bool Main_Loop(void)
 	/*
 	**	Setup the timer so that the Main_Loop function processes at the correct rate.
 	*/
-	static NetTiming::FramePacer pacer;
-	FrameTimer = pacer.Next_Wait(Target_Frame_Rate());
+	if (Session.Type != GAME_NORMAL && Session.Type != GAME_SKIRMISH &&
+		Session.CommProtocol == COMM_PROTOCOL_MULTI_E_COMP) {
+
+		//
+		// In playback mode, run as fast as possible.
+		//
+		if (Session.Play) {
+			FrameTimer = 0;
+		} else {
+			framedelay = TIMER_SECOND / Session.DesiredFrameRate;
+			FrameTimer = framedelay;
+			framedelay = 1000 / Session.DesiredFrameRate;
+			NetFrameTimer = framedelay;
+
+			int maxahead = Session.MaxAhead;
+			int worst_latency = 0;
+			if (Session.Type == GAME_INTERNET) {
+				for (int i = 0; i < Ipx.Num_Connections(); i++) {
+					if (worst_latency <= Session.PlayerLatency[i]) {
+						worst_latency = Session.PlayerLatency[i];
+					}
+				}
+
+				if (worst_latency) {
+					if (worst_latency >= maxahead / 4) {
+						NetFrameTimer = NetFrameTimer + 10;
+					}
+					if (worst_latency >= maxahead / 2) {
+						NetFrameTimer = NetFrameTimer + 10;
+					}
+					if (worst_latency >= (3 * maxahead) / 4) {
+						NetFrameTimer = NetFrameTimer + 10;
+					}
+				}
+			}
+		}
+	} else {
+		/*
+		 * A game speed of zero is the "fastest" setting, which asks for no delay at all. The
+		 * period display paced the loop on its own; a modern one does not, so hold the same
+		 * 60 frames a second the network pacing in Queue_AI already reads that setting as.
+		 */
+		FrameTimer = std::max(1, Options.GameSpeed);
+	}
 
 	/*
 	**	Update the display, unless we're inside a dialog.
 	*/
 	if (!Session.Play) {
 		if (SpecialDialog == SDLG_NONE && GameInFocus) {
-			UI_Diplomacy_Update();
-			UIShell.Tick();
+			UI_Tick();
+			Poll_Held_Scroll();
 			Map.Input(input, x, y);
 			if (input) {
 				Keyboard_Process(input);
 			}
+			if (Session.ShowInternetDebug) {
+				Multiplayer_Debug_Print(false);
+			}
 			if ((Frame & 7) == 7 && Session.Type == GAME_INTERNET) {
 				Ipx.Store_Stats();
+			}
+		}
+		if (SpecialDialog == SDLG_NONE && (GameInFocus || Options.SimulateWhileUnfocused)) {
+			if (!GameInFocus) {
+				// Keep factory exit events and sidebar updates running without polling input.
+				Map.Update_Credits_Tab();
+				Map.Update_Production_Strips(KN_NONE);
+				Map.Update_Power_Bar();
 			}
 			Update_Fogged_Objects();
 			Map.Render();
@@ -342,6 +361,7 @@ bool Main_Loop(void)
 	**	AI logic operations are performed here.
 	*/
 	Logic.AI();
+	Update_Roam_Mode();
 
 	/*
 	**	Manage the inter-player message list.  If Manage() returns true, it means
@@ -352,7 +372,7 @@ bool Main_Loop(void)
 	//
 	// Measure how long it took to process the AI
 	//
-	Session.ProcessTicks += std::min<int>(1000, (timeGetTime() - Session.ProcessTimer)); // (TickCount - Session.ProcessTimer)
+	Session.ProcessTicks += std::min<int>(1000, (Host_Milliseconds() - Session.ProcessTimer)); // (TickCount - Session.ProcessTimer)
 	Session.ProcessFrames++;
 
 	/*
@@ -364,16 +384,39 @@ bool Main_Loop(void)
 
 	bool done = false;
 	if (PlayerWins || PlayerLoses || PlayerRestarts || PlayerAborts) {
-		if (PlayerWins || PlayerLoses) {
-			if (UIShell.Screen_Shown()) {
-				BEnd(BENCH_GAME_FRAME);
-				InMainLoop = false;
-				return(true);
+		Unlock_Scenario_Input();
+
+		/*
+		**	Check for player wins or loses according to global event flag.
+		*/
+		if (PlayerWins) {
+			if (Session.Type == GAME_INTERNET && !GameStatisticsPacketSent) {
+				if (WestwoodOnline_Tournament) {
+					Session.SawGameCompletion = true;
+				}
+				Register_Game_End_Time();
+				Send_Statistics_Packet();		// Player just won.
 			}
-			Finish_Decided_Game();
+			PlayerLoses = false;
+			PlayerWins = false;
+			PlayerRestarts = false;
+			PlayerAborts = false;
+			Do_Win();
 			done = true;
-		} else {
-			Unlock_Scenario_Input();
+		} else if (PlayerLoses) {
+			if (Session.Type == GAME_INTERNET && !GameStatisticsPacketSent) {
+				if (WestwoodOnline_Tournament) {
+					Session.SawGameCompletion = true;
+				}
+				Register_Game_End_Time();
+				Send_Statistics_Packet();		// Player just lost.
+			}
+			PlayerWins = false;
+			PlayerLoses = false;
+			PlayerRestarts = false;
+			PlayerAborts = false;
+			Do_Lose();
+			done = true;
 		}
 	}
 
@@ -439,6 +482,85 @@ bool Main_Loop(void)
 
 void Ingame_Menu_Dialog(void);
 
+#include <chrono>
+#include <cstring>
+
+/// <summary>
+/// Scrolls the map continuously while a key bound to one of the scroll commands is held.
+/// The press itself scrolls one step through the hotkey; after a short hold the view then
+/// glides every frame, and two held directions (say up and right) combine into a diagonal.
+/// Nothing scrolls while a chat message is being typed or a modifier key is held.
+/// </summary>
+// Tuning for held-key scrolling: how long a key must be held before the smooth glide
+// takes over from the single hotkey step, and the glide speed in leptons per second.
+static int const HELD_SCROLL_DELAY_MS = 70;
+static double const HELD_SCROLL_LEPTONS_PER_SECOND = 729.0;
+static int const HELD_SCROLL_MAX_STEP = 256;
+
+static void Poll_Held_Scroll(void)
+{
+	using clock = std::chrono::steady_clock;
+	static clock::time_point held_since;
+	static clock::time_point last;
+	static bool holding = false;
+
+	clock::time_point const now = clock::now();
+	int dx = 0;
+	int dy = 0;
+
+	bool const blocked = Keyboard == NULL || Session.Messages.Is_Edit()
+		|| Keyboard->Down(KeyNumType(VK_CONTROL)) || Keyboard->Down(KeyNumType(VK_MENU));
+
+	if (!blocked) {
+		for (int position = 0; position < HotkeyCommands.Count(); position++) {
+			CommandClass const * command = HotkeyCommands.Fetch_By_Position(position);
+			if (command == NULL) continue;
+			int const id = (int)HotkeyCommands.Fetch_ID_By_Position(position);
+			if ((id & (WWKEY_CTRL_BIT|WWKEY_ALT_BIT)) != 0) continue;
+			if (!Keyboard->Down(KeyNumType(id & 0xFF))) continue;
+			char const * name = command->Get_Unique_Name();
+			if (name == NULL || std::strncmp(name, "Scroll", 6) != 0) continue;
+			name += 6;
+			if (std::strstr(name, "North")) dy = -1;
+			if (std::strstr(name, "South")) dy = 1;
+			if (std::strstr(name, "East")) dx = 1;
+			if (std::strstr(name, "West")) dx = -1;
+		}
+	}
+
+	if (dx == 0 && dy == 0) {
+		holding = false;
+		return;
+	}
+	if (!holding) {
+		holding = true;
+		held_since = now;
+		last = now;
+		return;
+	}
+	if (now - held_since < std::chrono::milliseconds(HELD_SCROLL_DELAY_MS)) {
+		last = now;
+		return;
+	}
+
+	// Roughly the pace of the original keyboard repeat: about 34 leptons thirty times a second.
+	double const seconds = std::chrono::duration<double>(now - last).count();
+	int distance = (int)(seconds * HELD_SCROLL_LEPTONS_PER_SECOND);
+	if (distance <= 0) return;
+	last = now;
+	if (distance > HELD_SCROLL_MAX_STEP) distance = HELD_SCROLL_MAX_STEP;
+
+	static FacingType const facings[3][3] = {
+		{ FACING_NW, FACING_N, FACING_NE },
+		{ FACING_W, FACING_NONE, FACING_E },
+		{ FACING_SW, FACING_S, FACING_SE },
+	};
+	FacingType const facing = facings[dy + 1][dx + 1];
+	if (facing != FACING_NONE) {
+		Map.Scroll_Map(facing, distance, true);
+	}
+}
+
 /***********************************************************************************************
  * Keyboard_Process -- Processes the tactical map input codes.                                 *
  *                                                                                             *
@@ -491,6 +613,13 @@ void Keyboard_Process(KeyNumType & input)
 			Queue_Options();
 		}
 
+		/*
+		**	Toggles the map zoom mode similarly to pressing the map button.
+		*/
+		if (plain == KN_TAB) {
+			Map.Zoom_Mode_Control();
+		}
+
 #ifdef _DEBUG
 		if (Debug_Flag) {
 			switch (int(input)) {
@@ -537,10 +666,23 @@ void Keyboard_Process(KeyNumType & input)
 }
 
 
-/// <summary>
-/// Waits out the rest of the frame the main loop armed, taking input and redrawing the view
-/// while there is time.
-/// </summary>
+/***********************************************************************************************
+ * Sync_Delay -- Forces the game into a 15 FPS rate.                                           *
+ *                                                                                             *
+ *    This routine will wait until the timer for the current frame has expired before          *
+ *    returning. It is called at the end of every game loop in order to force the game loop    *
+ *    to run at a fixed rate.                                                                  *
+ *                                                                                             *
+ * INPUT:   none                                                                               *
+ *                                                                                             *
+ * OUTPUT:  none                                                                               *
+ *                                                                                             *
+ * WARNINGS:   This routine will delay an amount of time according to the game speed setting.  *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   01/04/1995 JLB : Created.                                                                 *
+ *   03/06/1995 JLB : Fixed.                                                                   *
+ *=============================================================================================*/
 void Sync_Delay(void)
 {
 	/*
@@ -548,35 +690,58 @@ void Sync_Delay(void)
 	*/
 	SpareTicks += FrameTimer;
 
-	while (FrameTimer) {
-		Call_Back();
-		if (SpecialDialog == SDLG_NONE && GameInFocus == true) {
-			KeyNumType input = KN_NONE;
-			int x, y;
-			if (FrameTimer > 10) {
+	if (Session.Type != GAME_NORMAL && Session.Type != GAME_SKIRMISH) {
+		while (NetFrameTimer) {
+			Call_Back();
+			if (SpecialDialog == SDLG_NONE && GameInFocus == true) {
+				KeyNumType input = KN_NONE;
+				int x, y;
+				if (NetFrameTimer > 10) {
+					Poll_Held_Scroll();
+					Map.Input(input, x, y);
+					Keyboard_Process(input);
+					TacticalMap->AI();
+					Map.Render();
+				} else {
+					Host_Sleep(0);
+				}
+				if (!NetFrameTimer()) {
+					break;
+				}
+			}
+			Host_Sleep(0);
+		}
+	} else {
+		while (FrameTimer) {
+			Call_Back();
+			if (SpecialDialog == SDLG_NONE && GameInFocus == true) {
+				KeyNumType input = KN_NONE;
+				int x, y;
+				Poll_Held_Scroll();
 				Map.Input(input, x, y);
 				Keyboard_Process(input);
 				TacticalMap->AI();
 				Map.Render();
+				if (!FrameTimer) {
+					break;
+				}
+			}
+			/*
+			 * The wait for the frame timer is spent drawing, so that the view keeps up with
+			 * the player between simulation frames. Once the display has a frame and will
+			 * not take another yet, there is nothing left to draw, and yielding in a tight
+			 * loop instead of waiting for it costs a whole processor and the battery behind
+			 * it for pictures that are never shown.
+			 */
+			if (GameInFocus || Options.SimulateWhileUnfocused) {
+				Host_Sleep(Video_Milliseconds_Until_Present());
 			} else {
-				std::this_thread::yield();
+				Host_Sleep(16 * FrameTimer);
 			}
-			if (!FrameTimer()) {
-				break;
-			}
-		} else {
-			UI_Serve_Screen();
-		}
-
-		// Out of focus nothing is drawn, so the wait gives the processor back.
-		if (GameInFocus) {
-			std::this_thread::yield();
-		} else {
-			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}
 	}
 
-	static CDTimerClass<MillisecondSystemTimerClass> fps_timer;
+	static CDTimerClass<SystemTimerClass> fps_timer;
 	if (!fps_timer) {
 		LastFramesPerSecond = FramesThisSecond;
 		FramesThisSecond = 0;
@@ -586,7 +751,7 @@ void Sync_Delay(void)
 			TotalFrames = 0;
 			SecondsPassed = 0;
 		}
-		fps_timer = 1000;
+		fps_timer = TIMER_SECOND;
 	}
 }
 
@@ -621,7 +786,7 @@ void Message_Input(KeyNumType &input)
 	**	message must be MAX_MESSAGE_LENGTH plus the size of "From: xxx (house)".
 	*/
 	if (Session.Type != GAME_NORMAL && Session.Type != GAME_SKIRMISH && input >= KN_F1 && input < (KN_F1 + Session.MaxPlayers) && !Session.Messages.Is_Edit()) {
-		if (Session.Is_Network_Game()) {
+		if (Session.Type == GAME_IPX || Session.Type == GAME_INTERNET) {
 			/*
 			**	For a network game:
 			**	F1-F7 = "To <name> (house):" (only allowed if we're not in ObiWan mode)
@@ -666,7 +831,7 @@ void Message_Input(KeyNumType &input)
 	**	Send a message
 	*/
 	if ((rc==3 || rc==4) && Session.Type != GAME_NORMAL && Session.Type != GAME_SKIRMISH) {
-		if (Session.Is_Network_Game()) {
+		if (Session.Type == GAME_IPX || Session.Type == GAME_INTERNET) {
 			if (rc==3) {
 				Chat_Send(Session.Messages.Get_Edit_Buf());
 			} else {
@@ -691,36 +856,45 @@ void Message_Input(KeyNumType &input)
 /// per-connection display. It is used while debugging a multiplayer game and does
 /// nothing at all in a single player game.
 /// </summary>
-void Multiplayer_Debug_Print(void)
+/// <param name="noframecheck">Should the display be drawn regardless of the frame
+/// counter?</param>
+void Multiplayer_Debug_Print(bool noframecheck)
 {
+	if (!noframecheck && (Frame & 7) != 7) {
+		return;
+	}
+
 	if (Session.Type == GAME_NORMAL) {
 		return;
 	}
 
-	int const top = LogicalSurface->Get_Height() - 80;
-	LogicalSurface->Fill_Rect(Rect(0, top, LogicalSurface->Get_Width(), 80), 0);
+	Hide_Mouse();
+
+	VisibleSurface->Fill_Rect(Rect(0, 400, 639, 80), 0);
 
 	char buffer[256];
 
 	sprintf(buffer, "Frame : %d", Frame);
-	Fancy_Text_Print(buffer, *LogicalSurface, LogicalSurface->Get_Rect(), Point2D(0, top + 2), Fetch_Scheme_By_Name("Grey"), 0, (TextPrintType)(TPF_EFNT | TPF_NOSHADOW));
+	Fancy_Text_Print(buffer, *VisibleSurface, VisibleSurface->Get_Rect(), Point2D(0, 402), Fetch_Scheme_By_Name("Grey"), 0, (TextPrintType)(TPF_EFNT | TPF_NOSHADOW));
 
 	sprintf(buffer, "FPS : %d", LastFramesPerSecond);
-	Fancy_Text_Print(buffer, *LogicalSurface, LogicalSurface->Get_Rect(), Point2D(0, top + 10), Fetch_Scheme_By_Name("Grey"), 0, (TextPrintType)(TPF_EFNT | TPF_NOSHADOW));
+	Fancy_Text_Print(buffer, *VisibleSurface, VisibleSurface->Get_Rect(), Point2D(0, 410), Fetch_Scheme_By_Name("Grey"), 0, (TextPrintType)(TPF_EFNT | TPF_NOSHADOW));
 
 	sprintf(buffer, "MaxAhead : %d", Session.MaxAhead);
-	Fancy_Text_Print(buffer, *LogicalSurface, LogicalSurface->Get_Rect(), Point2D(0, top + 18), Fetch_Scheme_By_Name("Grey"), 0, (TextPrintType)(TPF_EFNT | TPF_NOSHADOW));
+	Fancy_Text_Print(buffer, *VisibleSurface, VisibleSurface->Get_Rect(), Point2D(0, 418), Fetch_Scheme_By_Name("Grey"), 0, (TextPrintType)(TPF_EFNT | TPF_NOSHADOW));
 
-	sprintf(buffer, "Resp Time : %d ms", (int)(Ipx.Response_Time() * TIMER_TICK_MILLISECONDS));
-	Fancy_Text_Print(buffer, *LogicalSurface, LogicalSurface->Get_Rect(), Point2D(0, top + 26), Fetch_Scheme_By_Name("Grey"), 0, (TextPrintType)(TPF_EFNT | TPF_NOSHADOW));
+	sprintf(buffer, "Resp Time : %d ms", (int)(Ipx.Response_Time() * 1000) / TIMER_SECOND);
+	Fancy_Text_Print(buffer, *VisibleSurface, VisibleSurface->Get_Rect(), Point2D(0, 426), Fetch_Scheme_By_Name("Grey"), 0, (TextPrintType)(TPF_EFNT | TPF_NOSHADOW));
 
 	sprintf(buffer, "Req fps : %d", Session.DesiredFrameRate);
-	Fancy_Text_Print(buffer, *LogicalSurface, LogicalSurface->Get_Rect(), Point2D(0, top + 34), Fetch_Scheme_By_Name("Grey"), 0, (TextPrintType)(TPF_EFNT | TPF_NOSHADOW));
+	Fancy_Text_Print(buffer, *VisibleSurface, VisibleSurface->Get_Rect(), Point2D(0, 434), Fetch_Scheme_By_Name("Grey"), 0, (TextPrintType)(TPF_EFNT | TPF_NOSHADOW));
 
 	sprintf(buffer, "Process : %d", Session.Players[0]->Player.ProcessTime);
-	Fancy_Text_Print(buffer, *LogicalSurface, LogicalSurface->Get_Rect(), Point2D(0, top + 42), Fetch_Scheme_By_Name("Grey"), 0, (TextPrintType)(TPF_EFNT | TPF_NOSHADOW));
+	Fancy_Text_Print(buffer, *VisibleSurface, VisibleSurface->Get_Rect(), Point2D(0, 442), Fetch_Scheme_By_Name("Grey"), 0, (TextPrintType)(TPF_EFNT | TPF_NOSHADOW));
 
-	Ipx.Multiplayer_Debug_Print(top);
+	Ipx.Multiplayer_Debug_Print();
+
+	Show_Mouse();
 }
 
 

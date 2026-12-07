@@ -80,6 +80,7 @@
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
 #include "always.h"
+#include "chaos.h"
 
 #include "infantry.h"
 
@@ -817,8 +818,7 @@ void InfantryClass::Per_Cell_Process(PCPType why)
 							iscapturable = ((BuildingClass *)tech)->Class->IsCaptureable;
 						}
 
-						if (Session.Type != GAME_NORMAL && Session.Options.CrapEngineers && tech->HealthRatio > Rule->ConditionRed
-							&& tech->House->Class->HeapID != HouseTypeClass::From_Name("Neutral")) {
+						if (Session.Type != GAME_NORMAL && Session.Options.CrapEngineers && tech->HealthRatio > Rule->ConditionRed) {
 							int maxdamage = tech->Strength - int(tech->TClass->MaxStrength * Rule->ConditionRed / 2);
 							int damage = std::min<double>((tech->TClass->MaxStrength) * ((1 - Rule->ConditionRed / 2) / 2), maxdamage);
 							tech->Take_Damage(damage, 0, Rule->C4Warhead, this, true);
@@ -1039,7 +1039,7 @@ void InfantryClass::Per_Cell_Process(PCPType why)
 				if (damage <= 1) damage = 1;
 				Coord coord = Get_Coord();
 				if (Take_Damage(damage, 0, Rule->C4Warhead, NULL, true) == RESULT_DESTROYED) {
-					if (Scen->IsTiberiumDeathToVisceroid) {
+					if (Scen->IsTiberiumDeathToVisceroid && !V29ChaosClass::Visceroids_On()) {
 						UnitClass * visceroid = new UnitClass(Rule->SmallVisceroid, House_From_HousesType(HouseTypeClass::From_Name("Neutral")));
 						if (visceroid) {
 							Coord cell_coord = Map[coord].Cell_Coord();
@@ -1437,7 +1437,7 @@ void InfantryClass::AI(void)
 		}
 	}
 
-	if (Locomotion->Is_Moving_Now() && HeightAGL > 0 && Class->SightRange > 0) {
+	if (Locomotion->Is_Moving_Now() && HeightAGL > 0 && IsOwnedByPlayer && Class->SightRange > 0) {
 		if (!LookTimer) {
 			Look();
 			LookTimer = TICKS_PER_SECOND;
@@ -2223,7 +2223,9 @@ void InfantryClass::Scatter(Coord const & threat, bool forced, bool nokidding)
 
 		CellClass *cellptr = &Map[_cell];
 
-		int z = cellptr->Height + (Is_Moving_Onto_Bridge() ? BRIDGE_CELL_HEIGHT : 0);
+		/// The parentheses are missing on purpose: the whole sum is the ternary
+		/// condition, not just the bridge term.
+		int z = cellptr->Height + Is_Moving_Onto_Bridge() ? BRIDGE_CELL_HEIGHT : 0;
 		Coord destcoord = Destination_Coord();
 		destcoord.Z = z * LEVEL_LEPTON_H;
 
@@ -2524,7 +2526,7 @@ bool InfantryClass::Unlimbo(Coord const & xcoord, Dir256 facing)
 		**	it actually appears in a cell mapped by the player.
 		*/
 		if (Class->SightRange == 0) {
-			Forget_Human_Discovery();
+			IsDiscoveredByPlayer = false;
 		}
 
 		if (coord.Z <= height + BRIDGE_LEPTON_HEIGHT) {
@@ -2655,7 +2657,7 @@ ActionType InfantryClass::What_Action(ObjectClass const * object, bool disallow_
 	**	renovate it.
 	**	However, abort the whole thing if the building is a barrel or mine.
 	*/
-	if (Class->IsEngineer && object->RTTI == RTTI_BUILDING && House->Is_Player_Commanded()) {
+	if (Class->IsEngineer && object->RTTI == RTTI_BUILDING && House->Is_Player_Control()) {
 		BuildingClass const * bldg = (BuildingClass *)object;
 		if (!bldg->Considered_Vehicle() || bldg->Class->IsMobileWar) {
 			if (bldg->Class->IsRepairable || bldg->Class->IsMobileWar) {
@@ -2682,7 +2684,7 @@ ActionType InfantryClass::What_Action(ObjectClass const * object, bool disallow_
 	}
 
 	// Force-move outranks a healer's offer over a transport, and is the only way to board one.
-	if (Combat_Damage() < 0 && House->Is_Player_Commanded()) {
+	if (Combat_Damage() < 0 && House->Is_Player_Control()) {
 		if (House->Is_Ally(object)) {
 			if (object == this) {
 				return(ACTION_GUARD_AREA);
@@ -2708,11 +2710,11 @@ ActionType InfantryClass::What_Action(ObjectClass const * object, bool disallow_
 	/*
 	**	See if it's a thief attacking an enemy vehicle, let him CAPTURE it.
 	*/
-	if (House->Is_Player_Commanded() && Class->IsVehicleThief && object->RTTI != RTTI_BUILDING && object->Considered_Vehicle()) {
+	if (House->Is_Player_Control() && Class->IsVehicleThief && object->RTTI != RTTI_BUILDING && object->Considered_Vehicle()) {
 		if (object->TClass->IsTrain) {
 			return(ACTION_SELECT);
 		}
-		if (!House->Is_Ally(object)) {
+		if (((UnitClass *)object)->House != House) {
 			if (Scen->Special.IsHarvesterImmune && Rule->HarvesterUnit.Is_In_List(((UnitClass *)object)->Class)) {
 				return(ACTION_SELECT);
 			}
@@ -2720,7 +2722,7 @@ ActionType InfantryClass::What_Action(ObjectClass const * object, bool disallow_
 		}
 	}
 
-	if (object->RTTI == RTTI_BUILDING && House->Is_Ally(object) && House->Is_Player_Commanded()) {
+	if (object->RTTI == RTTI_BUILDING && House->Is_Ally(object) && House->Is_Player_Control()) {
 		BuildingClass const * bldg = (BuildingClass *)object;
 		if (bldg->Class->IsHospital) {
 			if (Strength < Class->MaxStrength) {
@@ -2739,7 +2741,7 @@ ActionType InfantryClass::What_Action(ObjectClass const * object, bool disallow_
 		}
 	}
 
-	if (object->RTTI == RTTI_BUILDING && House->Is_Ally(object) && House->Is_Player_Commanded()) {
+	if (object->RTTI == RTTI_BUILDING && House->Is_Ally(object) && House->Is_Player_Control()) {
 		BuildingClass const * bldg = (BuildingClass *)object;
 		if (bldg->Class->IsArmory) {
 			if (!Veterancy.Is_Elite()) {
@@ -2762,7 +2764,7 @@ ActionType InfantryClass::What_Action(ObjectClass const * object, bool disallow_
 	**	See if it's a commando, and if he's attacking a building,
 	**	have him return ACTION_SABOTAGE instead
 	*/
-	if (House->Is_Player_Commanded() && (Class->IsBomber || Has_Ability(ABILITY_C4)) && action == ACTION_ATTACK && object->RTTI == RTTI_BUILDING && !object->Considered_Vehicle()) {
+	if (House->Is_Player_Control() && (Class->IsBomber || Has_Ability(ABILITY_C4)) && action == ACTION_ATTACK && object->RTTI == RTTI_BUILDING && !object->Considered_Vehicle()) {
 		BuildingClass const * obj = (BuildingClass *)object;
 		/*
 		**	Hack: Tanya should shoot barrels, bomb other structures.
@@ -2788,7 +2790,7 @@ ActionType InfantryClass::What_Action(ObjectClass const * object, bool disallow_
 		action = Transport_Enter_Action(object, action);
 	}
 
-	if (House->Is_Player_Commanded() && Class->IsCapture) {
+	if (House->Is_Player_Control() && Class->IsCapture) {
 		if (action == ACTION_ATTACK) {
 			if (!House->Is_Ally(object) && (
 				(object->RTTI == RTTI_BUILDING && ((BuildingClass *)object)->Class->IsCaptureable) )
@@ -2842,7 +2844,7 @@ ActionType InfantryClass::What_Action(ObjectClass const * object, bool disallow_
 	**	If it doesn't know what to do with the object, then just
 	**	say it can't move there.
 	*/
-	if (House->Is_Player_Commanded() && action == ACTION_NONE) action = ACTION_NOMOVE;
+	if (House->Is_Player_Control() && action == ACTION_NONE) action = ACTION_NOMOVE;
 
 	return(action);
 }
@@ -2989,7 +2991,7 @@ int InfantryClass::Do_MISSION_ATTACK(void)
  *=============================================================================================*/
 ActionType InfantryClass::What_Action(Cell const & cell, bool check_fog, bool disallow_force) const
 {
-	if (!House->Is_Player_Commanded()) {
+	if (!House->Is_Player_Control()) {
 		return(ACTION_NONE);
 	}
 
@@ -2999,7 +3001,7 @@ ActionType InfantryClass::What_Action(Cell const & cell, bool check_fog, bool di
 	**	If this is a medic, and the cursor's over a friendly infantryman,
 	**	execute an action-attack.
 	*/
-	if (Combat_Damage() < 0 && House->Is_Player_Commanded()) {
+	if (Combat_Damage() < 0 && House->Is_Player_Control()) {
 		if (action == ACTION_ATTACK) {
 			action = ACTION_GUARD_AREA;
 		}
@@ -3031,7 +3033,7 @@ ActionType InfantryClass::What_Action(Cell const & cell, bool check_fog, bool di
 		}
 	}
 
-	if (Class->IsEngineer && fogged_building != NULL && House->Is_Player_Commanded()) {
+	if (Class->IsEngineer && fogged_building != NULL && House->Is_Player_Control()) {
 
 		/*
 		**	Engineers may repair a destroyed bridge.
@@ -3049,7 +3051,7 @@ ActionType InfantryClass::What_Action(Cell const & cell, bool check_fog, bool di
 		action = ACTION_ATTACK_SUPPORT;
 	}
 
-	if (House->Is_Player_Commanded() && action == ACTION_NONE && !Class->IsJumpJet) {
+	if (House->Is_Player_Control() && action == ACTION_NONE && !Class->IsJumpJet) {
 		action = ACTION_NOMOVE;
 	}
 

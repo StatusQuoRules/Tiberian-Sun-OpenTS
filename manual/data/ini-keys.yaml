@@ -1491,42 +1491,6 @@ AircraftFogReveal:
       source: code/rules.cpp
       guard: null
     level: RulesClass
-AircraftGroupNumberOffset:
-  key: AircraftGroupNumberOffset
-  scopes:
-  - applies_to:
-    - UI controls
-    file: ui.ini
-    section:
-      kind: literal
-      name: Pips
-    value_type: point (x,y)
-    status: generated
-    _provenance:
-      default_candidate: null
-      declared_in: UIControlsClass
-      member: AircraftGroupNumberOffset
-      source: code/uicontrol.cpp
-      guard: null
-    level: UIControlsClass
-AircraftWithPipGroupNumberOffset:
-  key: AircraftWithPipGroupNumberOffset
-  scopes:
-  - applies_to:
-    - UI controls
-    file: ui.ini
-    section:
-      kind: literal
-      name: Pips
-    value_type: point (x,y)
-    status: generated
-    _provenance:
-      default_candidate: null
-      declared_in: UIControlsClass
-      member: AircraftWithPipGroupNumberOffset
-      source: code/uicontrol.cpp
-      guard: null
-    level: UIControlsClass
 Airspeed:
   key: Airspeed
   scopes:
@@ -1873,24 +1837,6 @@ AltPalette:
       source: code/animtype.cpp
       guard: null
     level: AnimTypeClass
-AltToRally:
-  key: AltToRally
-  scopes:
-  - applies_to:
-    - client settings
-    file: sun.ini
-    section:
-      kind: literal
-      name: Options
-    value_type: boolean
-    status: generated
-    _provenance:
-      default_candidate: 'no'
-      declared_in: OptionsClass
-      member: AltToRally
-      source: code/options.cpp
-      guard: null
-    level: OptionsClass
 AlwaysShowActionLines:
   key: AlwaysShowActionLines
   scopes:
@@ -2346,42 +2292,6 @@ Armor:
       source: code/rules.cpp
       guard: null
     level: DifficultyClass
-ArmorCrateStacks:
-  key: ArmorCrateStacks
-  scopes:
-  - applies_to:
-    - global rules
-    file: rules.ini
-    section:
-      kind: literal
-      name: CrateRules
-    value_type: boolean
-    status: generated
-    _provenance:
-      default_candidate: 'no'
-      declared_in: RulesClass
-      member: IsArmorCrateStacking
-      source: code/rules.cpp
-      guard: null
-    level: RulesClass
-ArmorCrateStacksAdditively:
-  key: ArmorCrateStacksAdditively
-  scopes:
-  - applies_to:
-    - global rules
-    file: rules.ini
-    section:
-      kind: literal
-      name: CrateRules
-    value_type: boolean
-    status: generated
-    _provenance:
-      default_candidate: 'no'
-      declared_in: RulesClass
-      member: IsArmorCrateStackingAdditive
-      source: code/rules.cpp
-      guard: null
-    level: RulesClass
 Armory:
   key: Armory
   scopes:
@@ -3084,24 +2994,6 @@ Biome:
       source: code/mapgen.cpp
       guard: null
     level: MapSeedClass
-BitmapSystemFont:
-  key: BitmapSystemFont
-  scopes:
-  - applies_to:
-    - client settings
-    file: sun.ini
-    section:
-      kind: literal
-      name: Options
-    value_type: boolean
-    status: generated
-    _provenance:
-      default_candidate: 'yes'
-      declared_in: OptionsClass
-      member: BitmapSystemFont
-      source: code/options.cpp
-      guard: null
-    level: OptionsClass
 BlackTile:
   key: BlackTile
   scopes:
@@ -3997,24 +3889,6 @@ Buildable:
       source: code/rules.cpp
       guard: null
     level: RulesClass
-BuildableOver:
-  key: BuildableOver
-  scopes:
-  - applies_to: &id016
-    - OverlayType
-    file: rules.ini
-    section:
-      kind: identifier
-      source: object-type
-    value_type: boolean
-    status: generated
-    _provenance:
-      default_candidate: 'no'
-      declared_in: OverlayTypeClass
-      member: IsBuildableOver
-      source: code/overtype.cpp
-      guard: null
-    level: OverlayTypeClass
 BuildingDrop:
   key: BuildingDrop
   scopes:
@@ -4033,24 +3907,6 @@ BuildingDrop:
       source: code/rules.cpp
       guard: null
     level: RulesClass
-BuildingGroupNumberOffset:
-  key: BuildingGroupNumberOffset
-  scopes:
-  - applies_to:
-    - UI controls
-    file: ui.ini
-    section:
-      kind: literal
-      name: Pips
-    value_type: point (x,y)
-    status: generated
-    _provenance:
-      default_candidate: null
-      declared_in: UIControlsClass
-      member: BuildingGroupNumberOffset
-      source: code/uicontrol.cpp
-      guard: null
-    level: UIControlsClass
 BuildingSlam:
   key: BuildingSlam
   scopes:
@@ -4069,24 +3925,6 @@ BuildingSlam:
       source: code/rules.cpp
       guard: null
     level: RulesClass
-BuildingWithPipGroupNumberOffset:
-  key: BuildingWithPipGroupNumberOffset
-  scopes:
-  - applies_to:
-    - UI controls
-    file: ui.ini
-    section:
-      kind: literal
-      name: Pips
-    value_type: point (x,y)
-    status: generated
-    _provenance:
-      default_candidate: null
-      declared_in: UIControlsClass
-      member: BuildingWithPipGroupNumberOffset
-      source: code/uicontrol.cpp
-      guard: null
-    level: UIControlsClass
 Buildup:
   key: Buildup
   scopes:
@@ -4523,7 +4361,8 @@ Cell:
 CellAnim:
   key: CellAnim
   scopes:
-  - applies_to: *id016
+  - applies_to: &id016
+    - OverlayType
     file: rules.ini
     section:
       kind: identifier
@@ -4983,20 +4822,6 @@ CloakRadiusInCells:
 CloakSound:
   key: CloakSound
   scopes:
-  - applies_to: *id003
-    file: rules.ini
-    section:
-      kind: identifier
-      source: object-type
-    value_type: sound
-    status: reviewed
-    _provenance:
-      default_candidate: none
-      declared_in: TechnoTypeClass
-      member: CloakSound
-      source: code/techtype.cpp
-      guard: null
-    level: TechnoTypeClass
   - applies_to:
     - global rules
     file: rules.ini
@@ -5004,7 +4829,7 @@ CloakSound:
       kind: literal
       name: AudioVisual
     value_type: sound
-    status: reviewed
+    status: generated
     _provenance:
       default_candidate: none
       declared_in: RulesClass
@@ -5159,7 +4984,7 @@ Color:
     section:
       kind: identifier
       source: object-type
-    value_type: color scheme
+    value_type: colour scheme
     status: reviewed
     _provenance:
       default_candidate: '0'
@@ -5173,7 +4998,7 @@ Color:
     section:
       kind: identifier
       source: object-type
-    value_type: color scheme
+    value_type: colour scheme
     status: reviewed
     _provenance:
       default_candidate: '0'
@@ -5188,7 +5013,7 @@ Color:
     section:
       kind: identifier
       source: object-type
-    value_type: color scheme
+    value_type: colour scheme
     status: reviewed
     _provenance:
       default_candidate: '0'
@@ -5203,7 +5028,7 @@ Color:
     section:
       kind: identifier
       source: house
-    value_type: color scheme
+    value_type: colour scheme
     status: reviewed
     _provenance:
       default_candidate: null
@@ -5262,24 +5087,6 @@ ColorSpeed:
       source: code/ptype.cpp
       guard: null
     level: ParticleTypeClass
-ComesNearWaypointDistance:
-  key: ComesNearWaypointDistance
-  scopes:
-  - applies_to:
-    - global rules
-    file: rules.ini
-    section:
-      kind: literal
-      name: General
-    value_type: integer
-    status: generated
-    _provenance:
-      default_candidate: null
-      declared_in: RulesClass
-      member: ComesNearWaypointDistance
-      source: code/rules.cpp
-      guard: null
-    level: RulesClass
 CompEasyBonus:
   key: CompEasyBonus
   scopes:
@@ -5661,24 +5468,6 @@ CrateMinimum:
       source: code/rules.cpp
       guard: null
     level: RulesClass
-CrateMoneyBonus:
-  key: CrateMoneyBonus
-  scopes:
-  - applies_to:
-    - global rules
-    file: rules.ini
-    section:
-      kind: literal
-      name: CrateRules
-    value_type: integer
-    status: generated
-    _provenance:
-      default_candidate: '900'
-      declared_in: RulesClass
-      member: CrateMoneyBonus
-      source: code/rules.cpp
-      guard: null
-    level: RulesClass
 CrateRadius:
   key: CrateRadius
   scopes:
@@ -5941,24 +5730,6 @@ Crewed:
       source: code/techtype.cpp
       guard: null
     level: TechnoTypeClass
-CrossFade:
-  key: CrossFade
-  scopes:
-  - applies_to:
-    - Themes
-    file: theme01.ini
-    section:
-      kind: literal
-      name: General
-    value_type: floating point
-    status: generated
-    _provenance:
-      default_candidate: null
-      declared_in: ThemeClass
-      member: crossfade
-      source: code/themeini.cpp
-      guard: null
-    level: ThemeClass
 CruiseHeight:
   key: CruiseHeight
   scopes:
@@ -7015,34 +6786,6 @@ DeploysInto:
 Description:
   key: Description
   scopes:
-  - applies_to: *id003
-    file: rules.ini
-    section:
-      kind: identifier
-      source: object-type
-    value_type: string
-    status: needs_review
-    _provenance:
-      default_candidate: ''
-      declared_in: TechnoTypeClass
-      member: Description
-      source: code/techtype.cpp
-      guard: null
-    level: TechnoTypeClass
-  - applies_to: *id011
-    file: rules.ini
-    section:
-      kind: identifier
-      source: object-type
-    value_type: string
-    status: needs_review
-    _provenance:
-      default_candidate: ''
-      declared_in: SuperWeaponTypeClass
-      member: Description
-      source: code/suprtype.cpp
-      guard: null
-    level: SuperWeaponTypeClass
   - applies_to: *id021
     file: battle.ini
     section:
@@ -8103,24 +7846,6 @@ EliteAbilities:
       source: code/techtype.cpp
       guard: null
     level: TechnoTypeClass
-EliteFlashTimer:
-  key: EliteFlashTimer
-  scopes:
-  - applies_to:
-    - global rules
-    file: rules.ini
-    section:
-      kind: literal
-      name: AudioVisual
-    value_type: integer
-    status: generated
-    _provenance:
-      default_candidate: '0'
-      declared_in: RulesClass
-      member: EliteFlashTimer
-      source: code/rules.cpp
-      guard: null
-    level: RulesClass
 End:
   key: End
   scopes:
@@ -8580,24 +8305,6 @@ Factory:
       source: code/builtype.cpp
       guard: null
     level: BuildingTypeClass
-FadeOut:
-  key: FadeOut
-  scopes:
-  - applies_to:
-    - Themes
-    file: theme01.ini
-    section:
-      kind: literal
-      name: General
-    value_type: floating point
-    status: generated
-    _provenance:
-      default_candidate: null
-      declared_in: ThemeClass
-      member: fadeout
-      source: code/themeini.cpp
-      guard: null
-    level: ThemeClass
 Fearless:
   key: Fearless
   scopes:
@@ -8822,42 +8529,6 @@ FireProne:
       source: code/infatype.cpp
       guard: null
     level: InfantryTypeClass
-FireSaleKeepThreshold:
-  key: FireSaleKeepThreshold
-  scopes:
-  - applies_to:
-    - global rules
-    file: rules.ini
-    section:
-      kind: literal
-      name: AI
-    value_type: integer
-    status: generated
-    _provenance:
-      default_candidate: '8'
-      declared_in: RulesClass
-      member: FireSaleKeepThreshold
-      source: code/rules.cpp
-      guard: null
-    level: RulesClass
-FireSaleStructureWeight:
-  key: FireSaleStructureWeight
-  scopes:
-  - applies_to:
-    - global rules
-    file: rules.ini
-    section:
-      kind: literal
-      name: AI
-    value_type: integer
-    status: generated
-    _provenance:
-      default_candidate: '2'
-      declared_in: RulesClass
-      member: FireSaleStructureWeight
-      source: code/rules.cpp
-      guard: null
-    level: RulesClass
 FireSupress:
   key: FireSupress
   scopes:
@@ -8912,42 +8583,6 @@ Firepower:
     level: HouseTypeClass
   case_collides_with:
   - FirePower
-FirepowerCrateStacks:
-  key: FirepowerCrateStacks
-  scopes:
-  - applies_to:
-    - global rules
-    file: rules.ini
-    section:
-      kind: literal
-      name: CrateRules
-    value_type: boolean
-    status: generated
-    _provenance:
-      default_candidate: 'no'
-      declared_in: RulesClass
-      member: IsFirepowerCrateStacking
-      source: code/rules.cpp
-      guard: null
-    level: RulesClass
-FirepowerCrateStacksAdditively:
-  key: FirepowerCrateStacksAdditively
-  scopes:
-  - applies_to:
-    - global rules
-    file: rules.ini
-    section:
-      kind: literal
-      name: CrateRules
-    value_type: boolean
-    status: generated
-    _provenance:
-      default_candidate: 'no'
-      declared_in: RulesClass
-      member: IsFirepowerCrateStackingAdditive
-      source: code/rules.cpp
-      guard: null
-    level: RulesClass
 FirestormActiveAnim:
   key: FirestormActiveAnim
   scopes:
@@ -9476,7 +9111,7 @@ FreeUnit:
     section:
       kind: identifier
       source: object-type
-    value_type: UnitType, InfantryType or AircraftType
+    value_type: class
     status: generated
     _provenance:
       default_candidate: none
@@ -9823,23 +9458,6 @@ GateDown:
       source: code/rules.cpp
       guard: null
     level: RulesClass
-GateDownSound:
-  key: GateDownSound
-  scopes:
-  - applies_to: *id004
-    file: rules.ini
-    section:
-      kind: identifier
-      source: object-type
-    value_type: sound
-    status: generated
-    _provenance:
-      default_candidate: none
-      declared_in: BuildingTypeClass
-      member: GateDownSound
-      source: code/builtype.cpp
-      guard: null
-    level: BuildingTypeClass
 GateStages:
   key: GateStages
   scopes:
@@ -9875,23 +9493,6 @@ GateUp:
       source: code/rules.cpp
       guard: null
     level: RulesClass
-GateUpSound:
-  key: GateUpSound
-  scopes:
-  - applies_to: *id004
-    file: rules.ini
-    section:
-      kind: identifier
-      source: object-type
-    value_type: sound
-    status: generated
-    _provenance:
-      default_candidate: none
-      declared_in: BuildingTypeClass
-      member: GateUpSound
-      source: code/builtype.cpp
-      guard: null
-    level: BuildingTypeClass
 GenericBeep:
   key: GenericBeep
   scopes:
@@ -11386,23 +10987,6 @@ Immune:
       source: code/objtype.cpp
       guard: null
     level: ObjectTypeClass
-ImmuneToEMP:
-  key: ImmuneToEMP
-  scopes:
-  - applies_to: *id003
-    file: rules.ini
-    section:
-      kind: identifier
-      source: object-type
-    value_type: boolean
-    status: generated
-    _provenance:
-      default_candidate: 'no'
-      declared_in: TechnoTypeClass
-      member: IsImmuneToEMP
-      source: code/techtype.cpp
-      guard: null
-    level: TechnoTypeClass
 ImmuneToVeins:
   key: ImmuneToVeins
   scopes:
@@ -11561,42 +11145,6 @@ InfantryExplode:
       source: code/rules.cpp
       guard: null
     level: RulesClass
-InfantryGroupNumberOffset:
-  key: InfantryGroupNumberOffset
-  scopes:
-  - applies_to:
-    - UI controls
-    file: ui.ini
-    section:
-      kind: literal
-      name: Pips
-    value_type: point (x,y)
-    status: generated
-    _provenance:
-      default_candidate: null
-      declared_in: UIControlsClass
-      member: InfantryGroupNumberOffset
-      source: code/uicontrol.cpp
-      guard: null
-    level: UIControlsClass
-InfantryHealthBarPos:
-  key: InfantryHealthBarPos
-  scopes:
-  - applies_to:
-    - UI controls
-    file: ui.ini
-    section:
-      kind: literal
-      name: Ingame
-    value_type: point (x,y)
-    status: generated
-    _provenance:
-      default_candidate: null
-      declared_in: UIControlsClass
-      member: InfantryHealthBarPos
-      source: code/uicontrol.cpp
-      guard: null
-    level: UIControlsClass
 InfantryReserve:
   key: InfantryReserve
   scopes:
@@ -11615,24 +11163,6 @@ InfantryReserve:
       source: code/rules.cpp
       guard: null
     level: RulesClass
-InfantryWithPipGroupNumberOffset:
-  key: InfantryWithPipGroupNumberOffset
-  scopes:
-  - applies_to:
-    - UI controls
-    file: ui.ini
-    section:
-      kind: literal
-      name: Pips
-    value_type: point (x,y)
-    status: generated
-    _provenance:
-      default_candidate: null
-      declared_in: UIControlsClass
-      member: InfantryWithPipGroupNumberOffset
-      source: code/uicontrol.cpp
-      guard: null
-    level: UIControlsClass
 Infiltrate:
   key: Infiltrate
   scopes:
@@ -12234,24 +11764,6 @@ IonStormDuration:
       source: code/rules.cpp
       guard: null
     level: RulesClass
-IonStormVolume:
-  key: IonStormVolume
-  scopes:
-  - applies_to:
-    - Themes
-    file: theme01.ini
-    section:
-      kind: literal
-      name: General
-    value_type: string
-    status: generated
-    _provenance:
-      default_candidate: null
-      declared_in: ThemeClass
-      member: ionstormvolume
-      source: code/themeini.cpp
-      guard: null
-    level: ThemeClass
 IonStormWarhead:
   key: IonStormWarhead
   scopes:
@@ -13133,7 +12645,7 @@ LaserColor:
     section:
       kind: identifier
       source: object-type
-    value_type: color (R,G,B)
+    value_type: colour (R,G,B)
     status: generated
     _provenance:
       default_candidate: ''
@@ -13201,7 +12713,7 @@ LaserInnerColor:
     section:
       kind: identifier
       source: object-type
-    value_type: color (R,G,B)
+    value_type: colour (R,G,B)
     status: generated
     _provenance:
       default_candidate: 0,0,0
@@ -13218,7 +12730,7 @@ LaserOuterColor:
     section:
       kind: identifier
       source: object-type
-    value_type: color (R,G,B)
+    value_type: colour (R,G,B)
     status: generated
     _provenance:
       default_candidate: 0,0,0
@@ -13235,7 +12747,7 @@ LaserOuterSpread:
     section:
       kind: identifier
       source: object-type
-    value_type: color (R,G,B)
+    value_type: colour (R,G,B)
     status: generated
     _provenance:
       default_candidate: 0,0,0
@@ -13308,7 +12820,7 @@ Length:
       default_candidate: '0'
       declared_in: ThemeControl
       member: Duration
-      source: code/themeini.cpp
+      source: code/theme.cpp
       guard: null
     level: ThemeControl
 LeptonsPerSightIncrease:
@@ -13614,7 +13126,7 @@ Locomotor:
     value_type: Locomotor class identifier
     status: generated
     _provenance:
-      default_candidate: the Teleport locomotor
+      default_candidate: null
       declared_in: TechnoTypeClass
       member: Locomotor
       source: code/techtype.cpp
@@ -14055,23 +13567,6 @@ MaxMoney:
       source: code/rules.cpp
       guard: null
     level: RulesClass
-MaxPips:
-  key: MaxPips
-  scopes:
-  - applies_to: *id003
-    file: rules.ini
-    section:
-      kind: identifier
-      source: object-type
-    value_type: integer
-    status: generated
-    _provenance:
-      default_candidate: '0'
-      declared_in: TechnoTypeClass
-      member: null
-      source: code/techtype.cpp
-      guard: null
-    level: TechnoTypeClass
 MaxPlayers:
   key: MaxPlayers
   scopes:
@@ -14742,7 +14237,7 @@ MovementLineColor:
     section:
       kind: literal
       name: Ingame
-    value_type: color (R,G,B)
+    value_type: colour (R,G,B)
     status: generated
     _provenance:
       default_candidate: null
@@ -14796,7 +14291,7 @@ MovementLineDropShadowColor:
     section:
       kind: literal
       name: Ingame
-    value_type: color (R,G,B)
+    value_type: colour (R,G,B)
     status: generated
     _provenance:
       default_candidate: null
@@ -14998,24 +14493,6 @@ MultipleFactory:
       source: code/rules.cpp
       guard: null
     level: RulesClass
-MultipleFactoryCap:
-  key: MultipleFactoryCap
-  scopes:
-  - applies_to:
-    - global rules
-    file: rules.ini
-    section:
-      kind: literal
-      name: General
-    value_type: integer
-    status: generated
-    _provenance:
-      default_candidate: '0'
-      declared_in: RulesClass
-      member: MultipleFactoryCap
-      source: code/rules.cpp
-      guard: null
-    level: RulesClass
 MyEffectivenessCoefficient:
   key: MyEffectivenessCoefficient
   scopes:
@@ -15172,7 +14649,7 @@ Name:
       default_candidate: null
       declared_in: ThemeControl
       member: null
-      source: code/themeini.cpp
+      source: code/theme.cpp
       guard: null
     level: ThemeControl
 NamedCivilians:
@@ -15236,7 +14713,7 @@ NavComQueueLineColor:
     section:
       kind: literal
       name: Ingame
-    value_type: color (R,G,B)
+    value_type: colour (R,G,B)
     status: generated
     _provenance:
       default_candidate: null
@@ -15290,7 +14767,7 @@ NavComQueueLineDropShadowColor:
     section:
       kind: literal
       name: Ingame
-    value_type: color (R,G,B)
+    value_type: colour (R,G,B)
     status: generated
     _provenance:
       default_candidate: null
@@ -15727,7 +15204,7 @@ Normal:
       default_candidate: 'yes'
       declared_in: ThemeControl
       member: Normal
-      source: code/themeini.cpp
+      source: code/theme.cpp
       guard: null
     level: ThemeControl
 NormalZAdjust:
@@ -18075,7 +17552,7 @@ RadialColor:
     section:
       kind: identifier
       source: object-type
-    value_type: color (R,G,B)
+    value_type: colour (R,G,B)
     status: generated
     _provenance:
       default_candidate: 0,0,0
@@ -18089,7 +17566,7 @@ RadialColor:
     section:
       kind: identifier
       source: object-type
-    value_type: color (R,G,B)
+    value_type: colour (R,G,B)
     status: generated
     _provenance:
       default_candidate: 0,0,0
@@ -18186,24 +17663,6 @@ RandomLoopDelay:
       source: code/animtype.cpp
       guard: null
     level: AnimTypeClass
-RandomMap:
-  key: RandomMap
-  scopes:
-  - applies_to:
-    - scenarios
-    file: map file
-    section:
-      kind: literal
-      name: Basic
-    value_type: boolean
-    status: generated
-    _provenance:
-      default_candidate: 'no'
-      declared_in: ScenarioClass
-      member: random_map
-      source: code/scenario.cpp
-      guard: null
-    level: ScenarioClass
 RandomRate:
   key: RandomRate
   scopes:
@@ -18411,24 +17870,6 @@ RechargeVoice:
       source: code/suprtype.cpp
       guard: null
     level: SuperWeaponTypeClass
-RecheckPrerequisites:
-  key: RecheckPrerequisites
-  scopes:
-  - applies_to:
-    - global rules
-    file: rules.ini
-    section:
-      kind: literal
-      name: General
-    value_type: boolean
-    status: generated
-    _provenance:
-      default_candidate: 'no'
-      declared_in: RulesClass
-      member: IsRecheckPrerequisites
-      source: code/rules.cpp
-      guard: null
-    level: RulesClass
 Recoilless:
   key: Recoilless
   scopes:
@@ -18815,7 +18256,7 @@ Repeat:
       default_candidate: 'no'
       declared_in: ThemeControl
       member: Repeat
-      source: code/themeini.cpp
+      source: code/theme.cpp
       guard: null
     level: ThemeControl
 Report:
@@ -18878,7 +18319,7 @@ RequiredAddon:
       kind: identifier
       source: campaign
     value_type: integer
-    status: reviewed
+    status: generated
     _provenance:
       default_candidate: '0'
       declared_in: CampaignClass
@@ -18886,21 +18327,6 @@ RequiredAddon:
       source: code/campaign.cpp
       guard: null
     level: CampaignClass
-  - applies_to:
-    - Themes
-    file: theme01.ini
-    section:
-      kind: identifier
-      source: theme
-    value_type: integer
-    status: reviewed
-    _provenance:
-      default_candidate: '0'
-      declared_in: ThemeControl
-      member: RequiredAddon
-      source: code/themeini.cpp
-      guard: null
-    level: ThemeControl
   case_collides_with:
   - RequiredAddOn
 RequiredForRMG:
@@ -19384,7 +18810,7 @@ Scenario:
       default_candidate: '0'
       declared_in: ThemeControl
       member: Scenario
-      source: code/themeini.cpp
+      source: code/theme.cpp
       guard: null
     level: ThemeControl
 ScoldSound:
@@ -19616,23 +19042,6 @@ ScreenHeight:
       source: code/startup.cpp
       guard: null
     level: Startup
-ScreenTextColor:
-  key: ScreenTextColor
-  scopes:
-  - applies_to: *id002
-    file: rules.ini
-    section:
-      kind: identifier
-      source: object-type
-    value_type: color (R,G,B)
-    status: generated
-    _provenance:
-      default_candidate: null
-      declared_in: SideClass
-      member: ScreenTextColor
-      source: code/side.cpp
-      guard: null
-    level: SideClass
 ScreenWidth:
   key: ScreenWidth
   scopes:
@@ -20401,13 +19810,13 @@ Side:
     section:
       kind: identifier
       source: theme
-    value_type: string
+    value_type: Side
     status: reviewed
     _provenance:
-      default_candidate: null
+      default_candidate: '-1'
       declared_in: ThemeControl
-      member: side
-      source: code/themeini.cpp
+      member: Owner
+      source: code/theme.cpp
       guard: null
     level: ThemeControl
 SidebarCameoText:
@@ -20515,24 +19924,6 @@ SilverCrate:
       source: code/rules.cpp
       guard: null
     level: RulesClass
-SimulateWhileUnfocused:
-  key: SimulateWhileUnfocused
-  scopes:
-  - applies_to:
-    - client settings
-    file: sun.ini
-    section:
-      kind: literal
-      name: Options
-    value_type: boolean
-    status: generated
-    _provenance:
-      default_candidate: 'no'
-      declared_in: OptionsClass
-      member: SimulateWhileUnfocused
-      source: code/options.cpp
-      guard: null
-    level: OptionsClass
 Size:
   key: Size
   scopes:
@@ -20826,24 +20217,6 @@ SortCameoAsBaseDefense:
       source: code/builtype.cpp
       guard: null
     level: BuildingTypeClass
-Sound:
-  key: Sound
-  scopes:
-  - applies_to:
-    - Themes
-    file: theme01.ini
-    section:
-      kind: identifier
-      source: theme
-    value_type: string
-    status: generated
-    _provenance:
-      default_candidate: null
-      declared_in: ThemeControl
-      member: null
-      source: code/themeini.cpp
-      guard: null
-    level: ThemeControl
 SoundLatency:
   key: SoundLatency
   scopes:
@@ -20898,23 +20271,6 @@ Sounds:
       source: code/vocini.cpp
       guard: null
     level: VocClass
-Soylent:
-  key: Soylent
-  scopes:
-  - applies_to: *id003
-    file: rules.ini
-    section:
-      kind: identifier
-      source: object-type
-    value_type: integer
-    status: generated
-    _provenance:
-      default_candidate: '-1'
-      declared_in: TechnoTypeClass
-      member: Soylent
-      source: code/techtype.cpp
-      guard: null
-    level: TechnoTypeClass
 SparkSpawnFrames:
   key: SparkSpawnFrames
   scopes:
@@ -21987,7 +21343,7 @@ StartColor1:
     section:
       kind: identifier
       source: object-type
-    value_type: color (R,G,B)
+    value_type: colour (R,G,B)
     status: generated
     _provenance:
       default_candidate: ''
@@ -22004,7 +21360,7 @@ StartColor2:
     section:
       kind: identifier
       source: object-type
-    value_type: color (R,G,B)
+    value_type: colour (R,G,B)
     status: generated
     _provenance:
       default_candidate: ''
@@ -22617,24 +21973,6 @@ SwampTile:
       source: code/isotype.cpp
       guard: null
     level: IsometricTileTypeClass
-SystemCursor:
-  key: SystemCursor
-  scopes:
-  - applies_to:
-    - client settings
-    file: sun.ini
-    section:
-      kind: literal
-      name: Video
-    value_type: boolean
-    status: generated
-    _provenance:
-      default_candidate: 'no'
-      declared_in: OptionsClass
-      member: SystemCursor
-      source: code/options.cpp
-      guard: null
-    level: OptionsClass
 SystemError:
   key: SystemError
   scopes:
@@ -22802,7 +22140,7 @@ TargetLaserColor:
     section:
       kind: literal
       name: Ingame
-    value_type: color (R,G,B)
+    value_type: colour (R,G,B)
     status: generated
     _provenance:
       default_candidate: null
@@ -22856,7 +22194,7 @@ TargetLaserDropShadowColor:
     section:
       kind: literal
       name: Ingame
-    value_type: color (R,G,B)
+    value_type: colour (R,G,B)
     status: generated
     _provenance:
       default_candidate: null
@@ -22910,7 +22248,7 @@ TargetLineColor:
     section:
       kind: literal
       name: Ingame
-    value_type: color (R,G,B)
+    value_type: colour (R,G,B)
     status: generated
     _provenance:
       default_candidate: null
@@ -22964,7 +22302,7 @@ TargetLineDropShadowColor:
     section:
       kind: literal
       name: Ingame
-    value_type: color (R,G,B)
+    value_type: colour (R,G,B)
     status: generated
     _provenance:
       default_candidate: null
@@ -24933,23 +24271,6 @@ URepairRate:
       source: code/rules.cpp
       guard: null
     level: RulesClass
-UncloakSound:
-  key: UncloakSound
-  scopes:
-  - applies_to: *id003
-    file: rules.ini
-    section:
-      kind: identifier
-      source: object-type
-    value_type: sound
-    status: generated
-    _provenance:
-      default_candidate: none
-      declared_in: TechnoTypeClass
-      member: UncloakSound
-      source: code/techtype.cpp
-      guard: null
-    level: TechnoTypeClass
 UndeploySound:
   key: UndeploySound
   scopes:
@@ -25056,42 +24377,6 @@ UnitCrateType:
       source: code/rules.cpp
       guard: null
     level: RulesClass
-UnitGroupNumberOffset:
-  key: UnitGroupNumberOffset
-  scopes:
-  - applies_to:
-    - UI controls
-    file: ui.ini
-    section:
-      kind: literal
-      name: Pips
-    value_type: point (x,y)
-    status: generated
-    _provenance:
-      default_candidate: null
-      declared_in: UIControlsClass
-      member: UnitGroupNumberOffset
-      source: code/uicontrol.cpp
-      guard: null
-    level: UIControlsClass
-UnitHealthBarPos:
-  key: UnitHealthBarPos
-  scopes:
-  - applies_to:
-    - UI controls
-    file: ui.ini
-    section:
-      kind: literal
-      name: Ingame
-    value_type: point (x,y)
-    status: generated
-    _provenance:
-      default_candidate: null
-      declared_in: UIControlsClass
-      member: UnitHealthBarPos
-      source: code/uicontrol.cpp
-      guard: null
-    level: UIControlsClass
 UnitReload:
   key: UnitReload
   scopes:
@@ -25126,24 +24411,6 @@ UnitRepair:
       source: code/builtype.cpp
       guard: null
     level: BuildingTypeClass
-UnitWithPipGroupNumberOffset:
-  key: UnitWithPipGroupNumberOffset
-  scopes:
-  - applies_to:
-    - UI controls
-    file: ui.ini
-    section:
-      kind: literal
-      name: Pips
-    value_type: point (x,y)
-    status: generated
-    _provenance:
-      default_candidate: null
-      declared_in: UIControlsClass
-      member: UnitWithPipGroupNumberOffset
-      source: code/uicontrol.cpp
-      guard: null
-    level: UIControlsClass
 UnloadingClass:
   key: UnloadingClass
   scopes:
@@ -25196,42 +24463,6 @@ Unsellable:
       source: code/builtype.cpp
       guard: null
     level: BuildingTypeClass
-UpgradeEliteSound:
-  key: UpgradeEliteSound
-  scopes:
-  - applies_to:
-    - global rules
-    file: rules.ini
-    section:
-      kind: literal
-      name: AudioVisual
-    value_type: sound
-    status: generated
-    _provenance:
-      default_candidate: none
-      declared_in: RulesClass
-      member: UpgradeEliteSound
-      source: code/rules.cpp
-      guard: null
-    level: RulesClass
-UpgradeVeteranSound:
-  key: UpgradeVeteranSound
-  scopes:
-  - applies_to:
-    - global rules
-    file: rules.ini
-    section:
-      kind: literal
-      name: AudioVisual
-    value_type: sound
-    status: generated
-    _provenance:
-      default_candidate: none
-      declared_in: RulesClass
-      member: UpgradeVeteranSound
-      source: code/rules.cpp
-      guard: null
-    level: RulesClass
 Upgrades:
   key: Upgrades
   scopes:
@@ -25866,24 +25097,6 @@ VeteranCombat:
       source: code/rules.cpp
       guard: null
     level: RulesClass
-VeteranFlashTimer:
-  key: VeteranFlashTimer
-  scopes:
-  - applies_to:
-    - global rules
-    file: rules.ini
-    section:
-      kind: literal
-      name: AudioVisual
-    value_type: integer
-    status: generated
-    _provenance:
-      default_candidate: '0'
-      declared_in: RulesClass
-      member: VeteranFlashTimer
-      source: code/rules.cpp
-      guard: null
-    level: RulesClass
 VeteranLevel:
   key: VeteranLevel
   scopes:
@@ -26138,7 +25351,7 @@ Volume:
       kind: identifier
       source: sound
     value_type: string
-    status: reviewed
+    status: generated
     _provenance:
       default_candidate: null
       declared_in: VocClass
@@ -26146,39 +25359,6 @@ Volume:
       source: code/vocini.cpp
       guard: null
     level: VocClass
-  - applies_to:
-    - Themes
-    file: theme01.ini
-    section:
-      kind: identifier
-      source: theme
-    value_type: string
-    status: reviewed
-    _provenance:
-      default_candidate: null
-      declared_in: ThemeControl
-      member: volume
-      source: code/themeini.cpp
-      guard: null
-    level: ThemeControl
-VoxUnitPromoted:
-  key: VoxUnitPromoted
-  scopes:
-  - applies_to:
-    - global rules
-    file: rules.ini
-    section:
-      kind: literal
-      name: AudioVisual
-    value_type: EVA speech
-    status: generated
-    _provenance:
-      default_candidate: none
-      declared_in: RulesClass
-      member: VoxUnitPromoted
-      source: code/rules.cpp
-      guard: null
-    level: RulesClass
 Voxel:
   key: Voxel
   scopes:

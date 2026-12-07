@@ -15,7 +15,6 @@
 #include "ccfile.h"
 #include "convert.h"
 #include "data.h"
-#include "gametext.h"
 #include "globals.h"
 #include "ini.h"
 #include "keyboard.h"
@@ -23,7 +22,7 @@
 #include "msfont.h"
 #include "newmenu.h"
 #include "netshare.h"
-#include "ownrdraw.h"
+#include "drawhelp.h"
 #include "pcx.h"
 #include "session.h"
 #include "theme.h"
@@ -1015,8 +1014,6 @@ void Selection::Set_Text(char const * text, int start_delay)
 
 	if (text != NULL) {
 		strncpy(Text, text, sizeof(Text));
-		Text[sizeof(Text) - 1] = '\0';
-		Game_Text_Lines_In_Place(Text);
 		MSPrintAnim::Word_Wrap(Text, sizeof(Text), Font, TextRect.Width);
 		TextAnim = new MSPrintAnim(Text, TextRect.X, TextRect.Y, Font, TextRect, start_delay, 1, true, true);;
 		TextAnim->Set_Transient(true);
@@ -1117,7 +1114,7 @@ bool WDT_Select_Campaign(Campaign * campaign, bool vq_anim)
 /// </summary>
 void Selection::Start(void)
 {
-	OwnerDraw::Capture_Mouse();
+	Release_Pointer_To_Host();
 	if (ThemeName != NULL) {
 		Theme.Play_Song(Theme.From_Name(ThemeName));
 		Theme.Set_Repeat(true);
@@ -1147,7 +1144,7 @@ void Selection::End(void)
 	AlternateSurface->Fill(0);
 	Draw_Menu_Background();
 	Show_Mouse();
-	OwnerDraw::Release_Mouse();
+	Recapture_Pointer();
 }
 
 

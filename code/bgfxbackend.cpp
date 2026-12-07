@@ -12,21 +12,24 @@
 
 #include "bgfxbackend.h"
 
+#include "backendviews.hh"
+
 #include "dbgprint.h"
 #include "except.h"
 
-#include "bgfxviews.hh"
-
-#include <algorithm>
+#include <bx/allocator.h>
 #include <bgfx/bgfx.h>
 #include <bgfx/embedded_shader.h>
-#include <bx/allocator.h>
+
+#include <vs_ocornut_imgui.bin.h>
+#include <fs_ocornut_imgui.bin.h>
+
+#include <algorithm>
 #include <cstdio>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
-#include <fs_ocornut_imgui.bin.h>
 #include <malloc.h>
-#include <vs_ocornut_imgui.bin.h>
 
 
 static const bgfx::EmbeddedShader _EmbeddedShaders[] = {
@@ -34,6 +37,10 @@ static const bgfx::EmbeddedShader _EmbeddedShaders[] = {
 	BGFX_EMBEDDED_SHADER(fs_ocornut_imgui),
 	BGFX_EMBEDDED_SHADER_END()
 };
+
+
+static const bgfx::ViewId VIEW_PRESCALE = BACKEND_VIEW_PRESCALE;
+static const bgfx::ViewId VIEW_PRESENT = BACKEND_VIEW_PRESENT;
 
 
 static bool _Initialized = false;
@@ -46,12 +53,6 @@ static bgfx::VertexLayout _VertexLayout;
 
 static int _FrameWidth = 0;
 static int _FrameHeight = 0;
-
-static bool _FrameUploaded = false;
-
-static bool _FramePending = false;
-static bool _FramePointSampled = false;
-
 static int _PrescaleWidth = 0;
 static int _PrescaleHeight = 0;
 static int _DrawableWidth = 0;
@@ -77,6 +78,50 @@ struct BackendVertex
 
 // bgfx reports lost devices and shader failures through this rather than a return code,
 // so the engine would otherwise present to a black window with no explanation.
+#ifndef _WIN32
+// The renderer reaches for two Win32 services that have no POSIX spelling. Trace output goes
+// to the standard error stream, and the aligned allocator keeps the raw block address and the
+// usable size in the two words ahead of the address it hands back.
+static void OutputDebugString(char const * text)
+{
+	fputs(text != NULL ? text : "", stderr);
+}
+
+static void _aligned_free(void * ptr)
+{
+	if (ptr != NULL) {
+		std::free(((void **)ptr)[-2]);
+	}
+}
+
+static void * _aligned_realloc(void * ptr, std::size_t size, std::size_t alignment)
+{
+	if (alignment < sizeof(void *)) {
+		alignment = sizeof(void *);
+	}
+
+	std::size_t const header = 2 * sizeof(void *);
+	void * raw = std::malloc(size + alignment + header);
+	if (raw == NULL) {
+		return(NULL);
+	}
+
+	std::uintptr_t const base = (std::uintptr_t)raw + header;
+	void * aligned = (void *)((base + alignment - 1) & ~(std::uintptr_t)(alignment - 1));
+	((void **)aligned)[-2] = raw;
+	((std::size_t *)aligned)[-1] = size;
+
+	if (ptr != NULL) {
+		std::size_t const previous = ((std::size_t *)ptr)[-1];
+		std::memcpy(aligned, ptr, previous < size ? previous : size);
+		_aligned_free(ptr);
+	}
+
+	return(aligned);
+}
+#endif
+
+
 class BackendCallback : public bgfx::CallbackI
 {
 	public:
@@ -160,15 +205,14 @@ static void Build_Convert_Table(void)
 
 
 /// <summary>
-/// Submits one textured rectangle covering the given destination. False means the
-/// transient vertex memory ran out and nothing was submitted.
+/// Submits one textured rectangle covering the given destination.
 /// </summary>
-static bool Submit_Quad(bgfx::ViewId view, bgfx::TextureHandle texture, float x, float y, float width, float height, unsigned int samplerflags, bool flipv = false)
+static void Submit_Quad(bgfx::ViewId view, bgfx::TextureHandle texture, float x, float y, float width, float height, unsigned int samplerflags, bool flipv = false)
 {
 	bgfx::TransientVertexBuffer buffer;
 
 	if (bgfx::getAvailTransientVertexBuffer(6, _VertexLayout) < 6) {
-		return(false);
+		return;
 	}
 
 	bgfx::allocTransientVertexBuffer(&buffer, 6, _VertexLayout);
@@ -190,7 +234,6 @@ static bool Submit_Quad(bgfx::ViewId view, bgfx::TextureHandle texture, float x,
 	bgfx::setTexture(0, _TextureSampler, texture, samplerflags);
 	bgfx::setState(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A);
 	bgfx::submit(view, _Program);
-	return(true);
 }
 
 
@@ -198,7 +241,7 @@ static bool Submit_Quad(bgfx::ViewId view, bgfx::TextureHandle texture, float x,
 /// Builds an orthographic projection over a target measured in pixels, with the origin in
 /// its top left corner.
 /// </summary>
-void Backend_Build_Ortho_Projection(float * result, int width, int height)
+static void Build_Ortho_Projection(float * result, int width, int height)
 {
 	const float depthnear = 0.0f;
 	const float depthfar = 1000.0f;
@@ -223,7 +266,7 @@ static void Set_View_Transform(bgfx::ViewId view, int width, int height)
 {
 	float projection[16];
 	bgfx::setViewRect(view, 0, 0, (uint16_t)width, (uint16_t)height);
-	Backend_Build_Ortho_Projection(projection, width, height);
+	Build_Ortho_Projection(projection, width, height);
 	bgfx::setViewTransform(view, NULL, projection);
 }
 
@@ -285,6 +328,9 @@ bool Backend_Init(NativeWindow const & window, int drawablewidth, int drawablehe
 		return(true);
 	}
 
+	// Presents happen at whatever depth the engine has reached, including from inside a
+	// dialog's paint handler, so the renderer has to run on this thread. Calling
+	// renderFrame before init is what selects that.
 	bgfx::renderFrame();
 
 	_DrawableWidth = drawablewidth;
@@ -388,8 +434,6 @@ void Backend_Shutdown(void)
 
 	_FrameWidth = 0;
 	_FrameHeight = 0;
-	_FrameUploaded = false;
-	_FramePending = false;
 	_Initialized = false;
 }
 
@@ -420,7 +464,6 @@ bool Backend_Set_Frame_Size(int width, int height)
 	_FrameIs565 = (caps->formats[bgfx::TextureFormat::B5G6R5] & BGFX_CAPS_FORMAT_TEXTURE_2D) != 0;
 
 	_FrameTexture = bgfx::createTexture2D((uint16_t)width, (uint16_t)height, false, 1, _FrameIs565 ? bgfx::TextureFormat::B5G6R5 : bgfx::TextureFormat::BGRA8);
-	_FrameUploaded = false;
 	if (!bgfx::isValid(_FrameTexture)) {
 		return(false);
 	}
@@ -461,52 +504,41 @@ void Backend_On_Resize(int drawablewidth, int drawableheight)
 
 
 /// <summary>
-/// Submits the frame to the window, uploading new pixels first when given any.
-/// The frame reaches the screen when Backend_End_Frame runs; whatever is submitted in
-/// between draws over it.
+/// Uploads the frame and puts it on the screen.
 /// </summary>
-/// <param name="pixels">The frame's top left pixel, in 16 bit 565, or NULL to present the
-/// frame uploaded last.</param>
+/// <param name="pixels">The frame's top left pixel, in 16 bit 565.</param>
 /// <param name="pitch">The bytes between one row of that frame and the next.</param>
 /// <param name="destx">Where the left edge of the frame lands in the window.</param>
 /// <param name="desty">Where the top edge of the frame lands in the window.</param>
 /// <param name="destwidth">How wide the frame is drawn.</param>
 /// <param name="destheight">How tall the frame is drawn.</param>
 /// <param name="mode">How the frame is filtered when it is drawn larger than it is.</param>
-/// <returns>bool; Was a frame submitted? When not, the window is unchanged and nothing should
-/// be drawn over it.</returns>
-bool Backend_Present(void const * pixels, int pitch, int destx, int desty, int destwidth, int destheight, BackendScaleMode mode)
+/// <param name="upload">Has the frame changed since the last present? A present made only
+/// to redraw an overlay leaves the frame texture as it is.</param>
+void Backend_Present(void const * pixels, int pitch, int destx, int desty, int destwidth, int destheight, BackendScaleMode mode, bool upload)
 {
-	if (!_Initialized || !bgfx::isValid(_FrameTexture)) {
-		return(false);
-	}
-
-	if (pixels == NULL && !_FrameUploaded) {
-		return(false);
+	if (!_Initialized || pixels == NULL || !bgfx::isValid(_FrameTexture)) {
+		return;
 	}
 
 	// A minimized window has no client area to present into.
 	if (_DrawableWidth <= 0 || _DrawableHeight <= 0) {
-		return(false);
+		return;
 	}
 
-	_FramePending = true;
-
-	if (pixels != NULL) {
-		if (_FrameIs565) {
-			bgfx::updateTexture2D(_FrameTexture, 0, 0, 0, 0, (uint16_t)_FrameWidth, (uint16_t)_FrameHeight, bgfx::copy(pixels, (uint32_t)(_FrameHeight * pitch)), (uint16_t)pitch);
-			_FrameUploaded = true;
-		} else if (_ConvertBuffer != NULL) {
-			for (int y = 0; y < _FrameHeight; y++) {
-				unsigned short const * source = (unsigned short const *)((char const *)pixels + y * pitch);
-				unsigned int * dest = _ConvertBuffer + y * _FrameWidth;
-				for (int x = 0; x < _FrameWidth; x++) {
-					dest[x] = _ConvertTable[source[x]];
-				}
+	if (!upload) {
+		// Nothing to do: the texture still holds the frame the last present uploaded.
+	} else if (_FrameIs565) {
+		bgfx::updateTexture2D(_FrameTexture, 0, 0, 0, 0, (uint16_t)_FrameWidth, (uint16_t)_FrameHeight, bgfx::copy(pixels, (uint32_t)(_FrameHeight * pitch)), (uint16_t)pitch);
+	} else if (_ConvertBuffer != NULL) {
+		for (int y = 0; y < _FrameHeight; y++) {
+			unsigned short const * source = (unsigned short const *)((char const *)pixels + y * pitch);
+			unsigned int * dest = _ConvertBuffer + y * _FrameWidth;
+			for (int x = 0; x < _FrameWidth; x++) {
+				dest[x] = _ConvertTable[source[x]];
 			}
-			bgfx::updateTexture2D(_FrameTexture, 0, 0, 0, 0, (uint16_t)_FrameWidth, (uint16_t)_FrameHeight, bgfx::copy(_ConvertBuffer, (uint32_t)(_FrameWidth * _FrameHeight * 4)), (uint16_t)(_FrameWidth * 4));
-			_FrameUploaded = true;
 		}
+		bgfx::updateTexture2D(_FrameTexture, 0, 0, 0, 0, (uint16_t)_FrameWidth, (uint16_t)_FrameHeight, bgfx::copy(_ConvertBuffer, (uint32_t)(_FrameWidth * _FrameHeight * 4)), (uint16_t)(_FrameWidth * 4));
 	}
 
 	bgfx::TextureHandle source = _FrameTexture;
@@ -535,10 +567,9 @@ bool Backend_Present(void const * pixels, int pitch, int destx, int desty, int d
 				bgfx::setViewFrameBuffer(VIEW_PRESCALE, _PrescaleTarget);
 				bgfx::setViewClear(VIEW_PRESCALE, BGFX_CLEAR_COLOR, 0x000000FF);
 				Set_View_Transform(VIEW_PRESCALE, _PrescaleWidth, _PrescaleHeight);
-				if (Submit_Quad(VIEW_PRESCALE, _FrameTexture, 0.0f, 0.0f, (float)_PrescaleWidth, (float)_PrescaleHeight, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP | BGFX_SAMPLER_POINT)) {
-					source = bgfx::getTexture(_PrescaleTarget);
-					from_prescale = true;
-				}
+				Submit_Quad(VIEW_PRESCALE, _FrameTexture, 0.0f, 0.0f, (float)_PrescaleWidth, (float)_PrescaleHeight, BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP | BGFX_SAMPLER_POINT);
+				source = bgfx::getTexture(_PrescaleTarget);
+				from_prescale = true;
 			}
 		}
 	}
@@ -549,26 +580,22 @@ bool Backend_Present(void const * pixels, int pitch, int destx, int desty, int d
 	bgfx::setViewClear(VIEW_PRESENT, BGFX_CLEAR_COLOR, 0x000000FF);
 	Set_View_Transform(VIEW_PRESENT, _DrawableWidth, _DrawableHeight);
 
-	_FramePointSampled = (samplerflags & BGFX_SAMPLER_POINT) != 0;
-
 	bool flipv = from_prescale && bgfx::getCaps()->originBottomLeft;
-	return(Submit_Quad(VIEW_PRESENT, source, (float)destx, (float)desty, (float)destwidth, (float)destheight, samplerflags, flipv));
+	Submit_Quad(VIEW_PRESENT, source, (float)destx, (float)desty, (float)destwidth, (float)destheight, samplerflags, flipv);
 }
 
 
-bool Backend_Frame_Is_Point_Sampled(void)
-{
-	return(_FramePointSampled);
-}
-
-
+/// <summary>
+/// Ends the frame the last present started, putting everything submitted to it on screen.
+/// This is the only call to bgfx::frame() in the program; whatever draws between the
+/// present and here shares the frame with the game's own image.
+/// </summary>
 void Backend_End_Frame(void)
 {
-	if (!_Initialized || !_FramePending) {
+	if (!_Initialized) {
 		return;
 	}
 
-	_FramePending = false;
 	bgfx::frame();
 }
 

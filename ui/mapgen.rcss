@@ -1,190 +1,60 @@
-/*******************************************************************************
- *                                O P E N  T S
- *******************************************************************************
- * SPDX-License-Identifier: GPL-3.0-or-later
- * Copyright 2026 OpenTS contributors
- *
- * See LICENSE.md for applicable additional terms and warranty disclaimers.
- ******************************************************************************/
+/* The base game's map generator, IDD_MAPGEN: 424 x 242 dialog units, so 636 x 393.25 pixels.
+   It has no Firestorm settings, its two combos start further across than the other two
+   templates put theirs, and its seed field sits beside the map size lists. */
 
-
-#reveal
+#dialog
 {
-	width: 636dp;
-	height: 395dp;
+	left: 50%;
 	top: 50%;
-	margin-top: -197dp;
+	margin-left: -318dp;
+	margin-top: -196.625dp;
+
+	width: 632dp;
+	height: 389.25dp;
 }
 
-#content
-{
-	position: relative;
-	padding: 0;
-}
+#environmentlabel { left: 33dp; top: 13dp; width: 99dp; height: 22.75dp; line-height: 22.75dp; }
+#timelabel { left: 33dp; top: 43.875dp; width: 99dp; height: 22.75dp; line-height: 22.75dp; }
+#playerslabel { left: 33dp; top: 76.375dp; width: 111dp; height: 22.75dp; line-height: 22.75dp; }
+#cliffslabel { left: 33dp; top: 107.25dp; width: 111dp; height: 22.75dp; line-height: 22.75dp; }
+#accessibilitylabel { left: 33dp; top: 138.125dp; width: 111dp; height: 22.75dp; line-height: 22.75dp; }
+#hillslabel { left: 33dp; top: 169dp; width: 111dp; height: 22.75dp; line-height: 22.75dp; }
+#tiberiumlabel { left: 33dp; top: 199.875dp; width: 111dp; height: 22.75dp; line-height: 22.75dp; }
+#tiberiumfieldslabel { left: 33dp; top: 230.75dp; width: 111dp; height: 22.75dp; line-height: 22.75dp; }
+#waterlabel { left: 33dp; top: 261.625dp; width: 111dp; height: 22.75dp; line-height: 22.75dp; }
+#vegetationlabel { left: 33dp; top: 292.5dp; width: 111dp; height: 22.75dp; line-height: 22.75dp; }
+#citieslabel { left: 33dp; top: 323.375dp; width: 111dp; height: 22.75dp; line-height: 22.75dp; }
+#widthlabel { left: 309dp; top: 13dp; width: 97.5dp; height: 19.5dp; line-height: 19.5dp; }
+#heightlabel { left: 307.5dp; top: 40.625dp; width: 97.5dp; height: 19.5dp; line-height: 19.5dp; }
 
-#content > *
-{
-	position: absolute;
-}
+/* The nine track bars, all at 95 dialog units across. */
+#players { left: 142.5dp; top: 76.375dp; }
+#cliffs { left: 142.5dp; top: 107.25dp; }
+#accessibility { left: 142.5dp; top: 138.125dp; }
+#hills { left: 142.5dp; top: 169dp; }
+#tiberium { left: 142.5dp; top: 199.875dp; }
+#tiberiumfields { left: 142.5dp; top: 230.75dp; }
+#water { left: 142.5dp; top: 261.625dp; }
+#vegetation { left: 142.5dp; top: 292.5dp; }
+#cities { left: 142.5dp; top: 323.375dp; }
 
-.original .firestorm-only
-{
-	display: none;
-}
+/* The two sorted combos and the two size combos. */
+#biome { left: 142.5dp; top: 13dp; width: 150dp; }
+#time { left: 142.5dp; top: 40.625dp; width: 150dp; }
+#width { left: 415.5dp; top: 13dp; width: 94.5dp; }
+#height { left: 415.5dp; top: 40.625dp; width: 94.5dp; }
 
-.caption
-{
-	height: 17dp;
-	line-height: 17dp;
-}
+#seed { left: 517.5dp; top: 40.625dp; width: 85.5dp; height: 19.5dp; line-height: 19.5dp; }
 
-#cap-environment { left: 33dp; top: 13dp; }
-#environment { left: 142dp; top: 13dp; width: 150dp; height: 24dp; }
-#cap-time { left: 33dp; top: 44dp; }
-#time { left: 142dp; top: 41dp; width: 150dp; height: 24dp; }
+#previewframe { left: 307.5dp; top: 76.375dp; }
+#previewword { top: 87.75dp; height: 26dp; line-height: 26dp; }
 
-#cap-width { left: 309dp; top: 13dp; }
-#width { left: 415dp; top: 13dp; width: 95dp; height: 24dp; }
-#cap-height { left: 307dp; top: 41dp; }
-#height { left: 415dp; top: 41dp; width: 95dp; height: 24dp; }
+#surprise { left: 307.5dp; top: 313.625dp; }
+#previewmap { left: 471dp; top: 313.625dp; }
 
-.firestorm #cap-environment { left: 33dp; top: 11dp; }
-.firestorm #environment { left: 118dp; top: 13dp; }
-.firestorm #cap-time { left: 33dp; top: 39dp; }
-.firestorm #time { left: 118dp; top: 41dp; }
-.firestorm #cap-width { left: 280dp; top: 13dp; }
-.firestorm #width { left: 372dp; top: 13dp; width: 95dp; }
-.firestorm #cap-height { left: 279dp; top: 41dp; }
-.firestorm #height { left: 372dp; top: 42dp; width: 95dp; }
-.firestorm #reveal { width: 640dp; }
-
-#settings, #switches
-{
-	left: 0;
-	top: 0;
-	width: 640dp;
-	height: 394dp;
-	pointer-events: none;
-}
-
-#settings > .row
-{
-	position: absolute;
-	left: 33dp;
-	width: 260dp;
-	height: 24dp;
-	white-space: nowrap;
-	pointer-events: auto;
-}
-
-#settings > .row > .caption
-{
-	display: inline-block;
-	width: 111dp;
-	vertical-align: top;
-}
-
-#settings input[type='range']
-{
-	width: 100dp;
-	height: 23dp;
-	margin-left: -3dp;
-}
-
-#settings .trough, #settings .trough-edge
-{
-	height: 24dp;
-}
-
-#settings .trough
-{
-	line-height: 23dp;
-}
-
-#row-players { top: 76dp; }
-#row-cliffs { top: 107dp; }
-#row-accessibility { top: 138dp; }
-#row-hills { top: 169dp; }
-#row-tiberiumamount { top: 200dp; }
-#row-tiberiumfields { top: 231dp; }
-#row-water { top: 262dp; }
-#row-vegetation { top: 293dp; }
-#row-cities { top: 324dp; }
-
-.firestorm #row-players { top: 66dp; }
-.firestorm #row-cliffs { top: 94dp; }
-.firestorm #row-accessibility { top: 122dp; }
-.firestorm #row-hills { top: 149dp; }
-.firestorm #row-tiberiumamount { top: 177dp; }
-.firestorm #row-tiberiumfields { top: 205dp; }
-.firestorm #row-water { top: 233dp; }
-.firestorm #row-vegetation { top: 260dp; }
-.firestorm #row-cities { top: 288dp; }
-.firestorm #row-veinholes { top: 316dp; }
-
-#switches > label
-{
-	position: absolute;
-	left: 480dp;
-	width: 126dp;
-	height: 17dp;
-	pointer-events: auto;
-}
-
-#switch-ionstorms { top: 13dp; }
-#switch-transitions { top: 42dp; }
-#switch-lifeforms { top: 71dp; }
-
-#map { left: 307dp; top: 76dp; width: 297dp; height: 220dp; }
-.firestorm #map { left: 310dp; top: 92dp; }
-
-#preview { position: absolute; left: -1dp; top: -1dp; width: 296dp; height: 219dp; }
-
-#preview-caption
-{
-	position: absolute;
-	left: 4dp;
-	top: 82dp;
-	width: 290dp;
-	padding-right: 1dp;
-	height: 26dp;
-	line-height: 26dp;
-	text-align: center;
-}
-
-#surprise { left: 307dp; top: 314dp; width: 132dp; }
-#previewmap { left: 471dp; top: 314dp; width: 132dp; }
-
-.firestorm #surprise { top: 326dp; }
-.firestorm #previewmap { left: 474dp; top: 326dp; }
-
-#save { left: 33dp; top: 358dp; width: 98dp; }
-#load { left: 150dp; top: 358dp; width: 98dp; }
-#delete { left: 267dp; top: 358dp; width: 98dp; }
-#ok { left: 397dp; top: 358dp; width: 98dp; }
-#cancel { left: 505dp; top: 358dp; width: 98dp; }
-
-.territory #row-players
-{
-	display: none;
-}
-
-#sides > label
-{
-	position: absolute;
-	height: 17dp;
-	width: 110dp;
-}
-
-#switch-oneonone { left: 33dp; top: 71dp; }
-#switch-twoontwo { left: 153dp; top: 71dp; }
-
-.territory #map { top: 91dp; }
-.territory #preview-caption { top: 101dp; }
-.territory #surprise, .territory #previewmap { top: 322dp; }
-.territory #switch-transitions { top: 41dp; }
-.territory #switch-lifeforms { top: 68dp; }
-.territory #settings #veinholes
-{
-	margin-left: -1dp;
-}
+/* The bottom row: save, load, delete, then OK and cancel. */
+#save { left: 33dp; }
+#load { left: 150dp; }
+#delete { left: 267dp; }
+#ok { left: 397.5dp; }
+#cancel { left: 505.5dp; }

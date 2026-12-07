@@ -36,8 +36,10 @@
 #include "msgbox.h"
 
 #include "data.h"
-#include "headless.h"
-#include "ui/screens/msgbox/uimsgbox.h"
+#include "globals.h"
+#include "init.h"
+#include "ui/uimessagebox.h"
+#include "winfix.h"
 
 
 /***********************************************************************************************
@@ -67,13 +69,16 @@
  *=============================================================================================*/
 int WWMessageBox::_Process(const char * msg, int defresponse, const char * b1txt, const char * b2txt, const char * b3txt, bool preserve)
 {
-	// Nobody answers a box during a headless run, so the message fails the run.
-	if (Headless::Is_Active()) {
-		Headless::Fail("%s", msg);
-		return(defresponse);
+	UIResult const result = UI_Message_Box_Screen(msg, defresponse, b1txt, b2txt, b3txt);
+
+	// A session that ended under the box, and a box that could not be shown at all, are
+	// both reported as the -1 the dialog driver left its caller holding.
+	if (result.Outcome == UIResult::OUTCOME_SESSION_ENDED ||
+		result.Outcome == UIResult::OUTCOME_FAILED_TO_OPEN) {
+		return(-1);
 	}
 
-	return(UI_Message_Box(msg, defresponse, b1txt, b2txt, b3txt));
+	return(result.Value);
 }
 
 

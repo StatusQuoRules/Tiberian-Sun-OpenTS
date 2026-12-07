@@ -22,12 +22,10 @@ extern CCINIClass AIINI;
 extern CCINIClass EditorINI;
 
 extern CCINIClass ConfigINI;
+void Save_Config_INI(void);
 
 extern CCINIClass FSRuleINI;
 extern CCINIClass FSAIINI;
-
-extern CCINIClass MPRuleINI;
-extern CCINIClass FSMPRuleINI;
 
 extern CCINIClass *RuleINI;
 

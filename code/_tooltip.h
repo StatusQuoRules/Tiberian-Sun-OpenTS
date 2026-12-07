@@ -9,6 +9,6 @@
 
 #pragma once
 
-class UIToolTip;
+class CCToolTip;
 
-extern UIToolTip * ToolTips;
+extern CCToolTip * ToolTips;

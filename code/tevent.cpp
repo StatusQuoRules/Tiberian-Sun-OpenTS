@@ -43,13 +43,11 @@
 
 #include "tevent.h"
 
-#include "_rules.h"
 #include "building.h"
 #include "builtype.h"
 #include "globals.h"
 #include "house.h"
 #include "incdec.h"
-#include "rules.h"
 #include "savestream.h"
 #include "scenario.h"
 #include "sun.h"
@@ -301,7 +299,7 @@ bool TEventClass::operator () (TEventType event, HouseClass const * house, Objec
 	else if (Event == TEVENT_NEAR_WAYPOINT) {
 		if (event != Event) return(false);
 		Coord waypoint_coord(Scen->Get_Waypoint_Coord(Data.Value));
-		if (object->Distance(waypoint_coord) > Rule->ComesNearWaypointDistance) {
+		if (object->Distance(waypoint_coord) > (CELL_LEPTON_W*5)) {
 			return(false);
 		}
 		return(true);
@@ -492,23 +490,18 @@ bool TEventClass::operator () (TEventType event, HouseClass const * house, Objec
  * HISTORY:                                                                                    *
  *   11/28/1995 JLB : Created.                                                                 *
  *=============================================================================================*/
-void TEventClass::Build_INI_Entry(char * ptr, std::size_t size) const
+void TEventClass::Build_INI_Entry(char * ptr) const
 {
 	int code = 0;
 	int val = Data.Value;
 	NeedType need = Event_Needs(Event);
-
-	// The caller has already put the event count and a comma in the buffer, so this appends.
-	std::size_t const used = strlen(ptr);
-	if (used >= size) {
-		return;
-	}
-
 	if (Team != NULL) {
 		code = 1;
-		snprintf(ptr + used, size - used, "%d,%d,%s", Event, code, (char const *)Team->IniName);
+		ptr += strlen(ptr);
+		wsprintf(ptr, "%d,%d,%s", Event, code, (char const *)Team->IniName);
 	} else {
-		snprintf(ptr + used, size - used, "%d,%d,%d", Event, code, val);
+		ptr += strlen(ptr);
+		wsprintf(ptr, "%d,%d,%d", Event, code, val);
 	}
 }
 

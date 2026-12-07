@@ -7,1355 +7,1093 @@
  * See LICENSE.md for applicable additional terms and warranty disclaimers.
  ******************************************************************************/
 
-#include "ui/uishell.h"
+// The UI shell. It owns the RmlUi context, the ImGui context, the overlay pass, the input
+// hook and the modal runner, and it is the only place outside code/ui that any of those
+// libraries is reachable from.
+//
+// docs/UI_DESIGN.md owns the architecture. Nothing here knows what a screen means: it
+// knows which presentation owns a region and an input scope, and no more.
 
-#include "ui/dev/uidev.h"
-#include "ui/rml/rmlkeys.h"
-#include "ui/rml/rmlrender.h"
-#include "ui/rml/rmlsystem.h"
-#include "ui/rml/rmltexture.h"
-#include "ui/uifonts.h"
-#include "ui/uihost.h"
-#include "ui/uireveal.h"
-#include "ui/uiview.h"
-#include "windowevent.hh"
+#include "always.h"
 
-// windowsx.h defines macros with the names of these RmlUi Element methods.
-#undef GetFirstChild
-#undef GetNextSibling
+#include "uishell.h"
 
-#include "ui/rml/rmlsurface.h"
+#include "drawhelp.h"
+
+#include "uiinternal.h"
+#include "uirmlview.h"
+
+#include "_keyboar.h"
+#include "_xmouse.h"
+#include "dbgprint.h"
+#include "hostclock.h"
+#include "conquer.h"
+#include "goptions.h"
+#include "keyboard.h"
+#include "mainloop.h"
+#include "msgloop.h"
+#include "session.h"
+#include "vidscale.h"
+#include "video.h"
 
 #include <RmlUi/Core.h>
+
+#include "winstub.h"
+
+#include <imgui.h>
+
+#include <windows.h>
+#include <windowsx.h>
+
 #include <algorithm>
-#include <cassert>
-#include <cctype>
-#include <cmath>
-#include <cstdarg>
-#include <cstdio>
 
 
-namespace
+static bool _Initialized = false;
+static Rml::Context * _Context = nullptr;
+static bool _OverlayIsDirty = false;
+static unsigned int _LastTickTime = 0;
+
+// Set while a document is being shown or hidden, so the message pump that the keyboard
+// queue's own cleanup runs cannot re-enter the screen it is closing.
+static bool _Changing = false;
+
+// How many exclusive modal documents are shown. A modal takes every mouse and key message
+// the way IgnoreInput does around a legacy dialog, and screens nest, so this counts rather
+// than flags.
+static int _ModalDepth = 0;
+static bool _DrawableOverlay = false;
+
+// How many shown documents have handed the mouse pointer to the host. A legacy dialog gave
+// the pointer back to Windows for as long as it was up, which is what drew an arrow over it;
+// the game's own pointer is a shape it only has while a scenario is running.
+
+// How many modal runners are on the stack. A runner owns the context between its own
+// passes, so the tick that Main_Loop and Call_Back make from inside one is dropped rather
+// than updating the context a second time in the same pass.
+static int _RunningModal = 0;
+
+
+// The window holds the mouse capture while a gesture a toolkit consumed is in progress.
+// The owner of a press owns its release, so a press that crossed into the game or out of
+// it still completes where it started.
+static int _CaptureButton = -1;
+
+#ifndef NDEBUG
+static Rml::ElementDocument * _TestDocument = nullptr;
+#endif
+
+
+// The keys RmlUi names that are not part of one of the four runs above. The pairing is
+// read in both directions, so an entry's order matters where two virtual keys share an
+// identifier or two identifiers share a virtual key: the first entry naming a virtual key
+// is the identifier that key produces, and the first entry naming an identifier is the
+// virtual key it converts back to.
+//
+// Where a modifier has both a general and a sided code the general one comes first, because
+// that is what this engine's keyboard queue is written against: keyboard.h has no name for
+// 0xA0 to 0xA5 at all, and platform/win32compat reports 0x10, 0x11 and 0x12 for both sides.
+struct KeyPairType
 {
+	unsigned short VirtualKey;
+	Rml::Input::KeyIdentifier Identifier;
+};
 
-class UIReentryGuardClass
-{
-	public:
-		explicit UIReentryGuardClass(bool & flag) :
-			Flag(flag)
-		{
-			Flag = true;
-		}
-
-		~UIReentryGuardClass(void)
-		{
-			Flag = false;
-		}
-
-		UIReentryGuardClass(UIReentryGuardClass const &) = delete;
-		UIReentryGuardClass & operator=(UIReentryGuardClass const &) = delete;
-
-	private:
-		bool & Flag;
+static KeyPairType const _KeyPairs[] = {
+	{ 0x08, Rml::Input::KI_BACK },
+	{ 0x09, Rml::Input::KI_TAB },
+	{ 0x0C, Rml::Input::KI_CLEAR },
+	{ 0x0D, Rml::Input::KI_RETURN },
+	{ 0x10, Rml::Input::KI_LSHIFT },
+	{ 0x11, Rml::Input::KI_LCONTROL },
+	{ 0x12, Rml::Input::KI_LMENU },
+	{ 0x13, Rml::Input::KI_PAUSE },
+	{ 0x14, Rml::Input::KI_CAPITAL },
+	{ 0x15, Rml::Input::KI_KANA },
+	{ 0x15, Rml::Input::KI_HANGUL },
+	{ 0x17, Rml::Input::KI_JUNJA },
+	{ 0x18, Rml::Input::KI_FINAL },
+	{ 0x19, Rml::Input::KI_HANJA },
+	{ 0x19, Rml::Input::KI_KANJI },
+	{ 0x1B, Rml::Input::KI_ESCAPE },
+	{ 0x1C, Rml::Input::KI_CONVERT },
+	{ 0x1D, Rml::Input::KI_NONCONVERT },
+	{ 0x1E, Rml::Input::KI_ACCEPT },
+	{ 0x1F, Rml::Input::KI_MODECHANGE },
+	{ 0x20, Rml::Input::KI_SPACE },
+	{ 0x21, Rml::Input::KI_PRIOR },
+	{ 0x22, Rml::Input::KI_NEXT },
+	{ 0x23, Rml::Input::KI_END },
+	{ 0x24, Rml::Input::KI_HOME },
+	{ 0x25, Rml::Input::KI_LEFT },
+	{ 0x26, Rml::Input::KI_UP },
+	{ 0x27, Rml::Input::KI_RIGHT },
+	{ 0x28, Rml::Input::KI_DOWN },
+	{ 0x29, Rml::Input::KI_SELECT },
+	{ 0x2A, Rml::Input::KI_PRINT },
+	{ 0x2B, Rml::Input::KI_EXECUTE },
+	{ 0x2C, Rml::Input::KI_SNAPSHOT },
+	{ 0x2D, Rml::Input::KI_INSERT },
+	{ 0x2E, Rml::Input::KI_DELETE },
+	{ 0x2F, Rml::Input::KI_HELP },
+	{ 0x5B, Rml::Input::KI_LWIN },
+	{ 0x5C, Rml::Input::KI_RWIN },
+	{ 0x5D, Rml::Input::KI_APPS },
+	{ 0x5F, Rml::Input::KI_SLEEP },
+	{ 0x6A, Rml::Input::KI_MULTIPLY },
+	{ 0x6B, Rml::Input::KI_ADD },
+	{ 0x6C, Rml::Input::KI_SEPARATOR },
+	{ 0x6D, Rml::Input::KI_SUBTRACT },
+	{ 0x6E, Rml::Input::KI_DECIMAL },
+	{ 0x6F, Rml::Input::KI_DIVIDE },
+	{ 0x90, Rml::Input::KI_NUMLOCK },
+	{ 0x91, Rml::Input::KI_SCROLL },
+	{ 0x92, Rml::Input::KI_OEM_NEC_EQUAL },
+	{ 0x92, Rml::Input::KI_OEM_FJ_JISHO },
+	{ 0x93, Rml::Input::KI_OEM_FJ_MASSHOU },
+	{ 0x94, Rml::Input::KI_OEM_FJ_TOUROKU },
+	{ 0x95, Rml::Input::KI_OEM_FJ_LOYA },
+	{ 0x96, Rml::Input::KI_OEM_FJ_ROYA },
+	{ 0xA0, Rml::Input::KI_LSHIFT },
+	{ 0xA1, Rml::Input::KI_RSHIFT },
+	{ 0xA2, Rml::Input::KI_LCONTROL },
+	{ 0xA3, Rml::Input::KI_RCONTROL },
+	{ 0xA4, Rml::Input::KI_LMENU },
+	{ 0xA5, Rml::Input::KI_RMENU },
+	{ 0xA6, Rml::Input::KI_BROWSER_BACK },
+	{ 0xA7, Rml::Input::KI_BROWSER_FORWARD },
+	{ 0xA8, Rml::Input::KI_BROWSER_REFRESH },
+	{ 0xA9, Rml::Input::KI_BROWSER_STOP },
+	{ 0xAA, Rml::Input::KI_BROWSER_SEARCH },
+	{ 0xAB, Rml::Input::KI_BROWSER_FAVORITES },
+	{ 0xAC, Rml::Input::KI_BROWSER_HOME },
+	{ 0xAD, Rml::Input::KI_VOLUME_MUTE },
+	{ 0xAE, Rml::Input::KI_VOLUME_DOWN },
+	{ 0xAF, Rml::Input::KI_VOLUME_UP },
+	{ 0xB0, Rml::Input::KI_MEDIA_NEXT_TRACK },
+	{ 0xB1, Rml::Input::KI_MEDIA_PREV_TRACK },
+	{ 0xB2, Rml::Input::KI_MEDIA_STOP },
+	{ 0xB3, Rml::Input::KI_MEDIA_PLAY_PAUSE },
+	{ 0xB4, Rml::Input::KI_LAUNCH_MAIL },
+	{ 0xB5, Rml::Input::KI_LAUNCH_MEDIA_SELECT },
+	{ 0xB6, Rml::Input::KI_LAUNCH_APP1 },
+	{ 0xB7, Rml::Input::KI_LAUNCH_APP2 },
+	{ 0xBA, Rml::Input::KI_OEM_1 },
+	{ 0xBB, Rml::Input::KI_OEM_PLUS },
+	{ 0xBC, Rml::Input::KI_OEM_COMMA },
+	{ 0xBD, Rml::Input::KI_OEM_MINUS },
+	{ 0xBE, Rml::Input::KI_OEM_PERIOD },
+	{ 0xBF, Rml::Input::KI_OEM_2 },
+	{ 0xC0, Rml::Input::KI_OEM_3 },
+	{ 0xDB, Rml::Input::KI_OEM_4 },
+	{ 0xDC, Rml::Input::KI_OEM_5 },
+	{ 0xDD, Rml::Input::KI_OEM_6 },
+	{ 0xDE, Rml::Input::KI_OEM_7 },
+	{ 0xDF, Rml::Input::KI_OEM_8 },
+	{ 0xE1, Rml::Input::KI_OEM_AX },
+	{ 0xE2, Rml::Input::KI_OEM_102 },
+	{ 0xE3, Rml::Input::KI_ICO_HELP },
+	{ 0xE4, Rml::Input::KI_ICO_00 },
+	{ 0xE5, Rml::Input::KI_PROCESSKEY },
+	{ 0xE6, Rml::Input::KI_ICO_CLEAR },
+	{ 0xF6, Rml::Input::KI_ATTN },
+	{ 0xF7, Rml::Input::KI_CRSEL },
+	{ 0xF8, Rml::Input::KI_EXSEL },
+	{ 0xF9, Rml::Input::KI_EREOF },
+	{ 0xFA, Rml::Input::KI_PLAY },
+	{ 0xFB, Rml::Input::KI_ZOOM },
+	{ 0xFD, Rml::Input::KI_PA1 },
+	{ 0xFE, Rml::Input::KI_OEM_CLEAR },
 };
 
 
-class UIHostClockClass : public UIClockClass
+/// <summary>
+/// Turns a Win32 virtual key into the identifier RmlUi names it by.
+/// Every key RmlUi has a name for is mapped, because a key nothing maps is never delivered
+/// to a document at all and a screen that binds a shortcut has to see the whole keyboard.
+/// </summary>
+static Rml::Input::KeyIdentifier Key_Identifier(WPARAM key)
 {
-	public:
-		explicit UIHostClockClass(UIShellHostClass & host) :
-			Host(host)
-		{
-		}
+	using namespace Rml::Input;
 
-		virtual int Milliseconds(void) override
-		{
-			return(Host.Milliseconds());
-		}
-
-	private:
-		UIShellHostClass & Host;
-};
-
-
-bool Input_Event(WindowEventType type)
-{
-	switch (type) {
-		case WINDOW_EVENT_MOUSE_MOVE:
-		case WINDOW_EVENT_MOUSE_DOWN:
-		case WINDOW_EVENT_MOUSE_UP:
-		case WINDOW_EVENT_MOUSE_WHEEL:
-		case WINDOW_EVENT_KEY_DOWN:
-		case WINDOW_EVENT_KEY_UP:
-		case WINDOW_EVENT_TEXT:
-			return(true);
-
-		default:
-			return(false);
+	// The four runs where the two enumerations march in step.
+	if (key >= 'A' && key <= 'Z') {
+		return((KeyIdentifier)(KI_A + (int)(key - 'A')));
 	}
-}
-
-
-int Button_Virtual_Key(unsigned button)
-{
-	static int const keys[UIInputStateClass::BUTTON_COUNT] = { VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2 };
-	return(keys[button]);
-}
-
-
-int Rml_Modifiers(int modifiers)
-{
-	int result = 0;
-	if ((modifiers & WINDOW_MOD_SHIFT) != 0) {
-		result |= Rml::Input::KM_SHIFT;
+	if (key >= '0' && key <= '9') {
+		return((KeyIdentifier)(KI_0 + (int)(key - '0')));
 	}
-	if ((modifiers & WINDOW_MOD_CTRL) != 0) {
-		result |= Rml::Input::KM_CTRL;
+	if (key >= 0x60 && key <= 0x69) {
+		return((KeyIdentifier)(KI_NUMPAD0 + (int)(key - 0x60)));
 	}
-	if ((modifiers & WINDOW_MOD_ALT) != 0) {
-		result |= Rml::Input::KM_ALT;
-	}
-	if ((modifiers & WINDOW_MOD_CAPS) != 0) {
-		result |= Rml::Input::KM_CAPSLOCK;
-	}
-	if ((modifiers & WINDOW_MOD_NUM) != 0) {
-		result |= Rml::Input::KM_NUMLOCK;
-	}
-	return(result);
-}
-
-
-bool Modifier_Key(int virtualkey)
-{
-	switch (virtualkey) {
-		case VK_SHIFT:
-		case VK_CONTROL:
-		case VK_MENU:
-		case VK_LSHIFT:
-		case VK_RSHIFT:
-		case VK_LCONTROL:
-		case VK_RCONTROL:
-		case VK_LMENU:
-		case VK_RMENU:
-			return(true);
-
-		default:
-			return(false);
-	}
-}
-
-}
-
-
-UIShellClass::UIShellClass(UIShellHostClass & host, std::unique_ptr<UIRmlSystemClass> system, std::unique_ptr<Rml::FileInterface> file, std::unique_ptr<UIRmlRenderClass> render) :
-	Host(host),
-	System(std::move(system)),
-	File(std::move(file)),
-	Render(std::move(render)),
-	Fonts(std::make_unique<UIFontRegistryClass>(host))
-{
-}
-
-
-UIShellClass::~UIShellClass(void)
-{
-}
-
-
-void UIShellClass::Log(char const * format, ...)
-{
-	char buffer[512];
-	va_list args;
-
-	va_start(args, format);
-	std::vsnprintf(buffer, sizeof(buffer), format, args);
-	va_end(args);
-
-	Host.Log(buffer);
-}
-
-
-bool UIShellClass::Active(void) const
-{
-	return(Input.Any_Owned() || !Modals.empty() || Documents_Visible() || UIDev_Active());
-}
-
-
-bool UIShellClass::Documents_Visible(void) const
-{
-	if (Context == nullptr) {
-		return(false);
+	if (key >= VK_F1 && key <= VK_F24) {
+		return((KeyIdentifier)(KI_F1 + (int)(key - VK_F1)));
 	}
 
-	for (int index = 0; index < Context->GetNumDocuments(); index++) {
-		Rml::ElementDocument * document = Context->GetDocument(index);
-		if (document != nullptr && document->IsVisible()) {
-			return(true);
+	for (KeyPairType const & pair : _KeyPairs) {
+		if (pair.VirtualKey == key) {
+			return(pair.Identifier);
 		}
 	}
 
-	return(false);
+	return(KI_UNKNOWN);
 }
 
 
-bool UIShellClass::Text_Input_Focused(void) const
+/// <summary>
+/// Turns an identifier RmlUi reports back into the Win32 virtual key it came from.
+/// A screen that records a keypress needs this, because an RmlUi key event carries the
+/// identifier and the game's own encoding is a virtual key.
+/// </summary>
+/// <returns>int; The virtual key, or zero for an identifier no key produces.</returns>
+int UI_Virtual_Key(int identifier)
 {
-	Rml::Element * focus = Context->GetFocusElement();
-	if (focus == nullptr) {
-		return(false);
+	using namespace Rml::Input;
+
+	if (identifier >= KI_A && identifier <= KI_Z) {
+		return('A' + (identifier - KI_A));
+	}
+	if (identifier >= KI_0 && identifier <= KI_9) {
+		return('0' + (identifier - KI_0));
+	}
+	if (identifier >= KI_NUMPAD0 && identifier <= KI_NUMPAD9) {
+		return(0x60 + (identifier - KI_NUMPAD0));
+	}
+	if (identifier >= KI_F1 && identifier <= KI_F24) {
+		return(VK_F1 + (identifier - KI_F1));
 	}
 
-	Rml::String const & tag = focus->GetTagName();
-	return(tag == "input" || tag == "textarea");
-}
-
-
-void UIShellClass::Apply_Dimensions(void)
-{
-	UIFrameRect frame = Host.Frame();
-
-	float ratio = frame.ScaleX < frame.ScaleY ? frame.ScaleX : frame.ScaleY;
-	if (ratio <= 0.0f) {
-		ratio = 1.0f;
+	// The numeric keypad's Enter is a Return as far as Win32 is concerned; only the
+	// extended-key bit in a message's own parameters tells them apart, and that bit is
+	// gone by the time RmlUi has named the key.
+	if (identifier == KI_NUMPADENTER) {
+		return(VK_RETURN);
 	}
 
-	Context->SetDimensions(Rml::Vector2i(frame.Width, frame.Height));
-	Context->SetDensityIndependentPixelRatio(ratio);
-
-	Fonts->Set_Scale(ratio);
-
-	int magnification = Host.Art_Magnification();
-	if (magnification != ArtMagnification) {
-		ArtMagnification = magnification;
-		Render->Set_Art_Magnification(magnification);
-		Fonts->Set_Magnification(magnification);
-		Rml::ReleaseTextures(Render.get());
-	}
-}
-
-
-void UIShellClass::Drop_Cached_Files(void)
-{
-	Rml::ReleaseTextures(Render.get());
-
-	Rml::Factory::ClearStyleSheetCache();
-	Rml::Factory::ClearTemplateCache();
-
-	Fonts->Forget_Game_Fonts();
-	Fonts->Load_Game_Fonts();
-
-	UIReentryGuardClass updating(InContext);
-	Rml::ReleaseFontResources();
-}
-
-
-UIPointerPosition UIShellClass::Pointer_Position(int x, int y) const
-{
-	UIFrameRect frame = Host.Frame();
-	return(UI_Client_To_Overlay(frame.X, frame.Y, frame.Width, frame.Height, x, y));
-}
-
-
-std::array<bool, UIInputStateClass::BUTTON_COUNT> UIShellClass::Physical_Buttons(void) const
-{
-	std::array<bool, UIInputStateClass::BUTTON_COUNT> held {};
-	for (unsigned button = 0; button < held.size(); button++) {
-		held[button] = Host.Key_Down(Button_Virtual_Key(button));
-	}
-	return(held);
-}
-
-
-void UIShellClass::Quarantine_Held_Input(void)
-{
-	Input.Reset();
-
-	for (unsigned key = VK_XBUTTON2 + 1; key < UIInputStateClass::KEY_COUNT; key++) {
-		if (!Modifier_Key((int)key) && Host.Key_Down((int)key)) {
-			Input.Press_Key(key, UI_INPUT_SUPPRESSED);
+	for (KeyPairType const & pair : _KeyPairs) {
+		if (pair.Identifier == identifier) {
+			return(pair.VirtualKey);
 		}
 	}
 
-	std::array<bool, UIInputStateClass::BUTTON_COUNT> held = Physical_Buttons();
-	for (unsigned button = 0; button < held.size(); button++) {
-		if (held[button]) {
-			Input.Press_Mouse(button, UI_INPUT_SUPPRESSED);
-		}
-	}
+	return(0);
 }
 
 
-void UIShellClass::Reconcile_Held_Input(void)
-{
-	if (!Input.Any_Suppressed()) {
-		return;
-	}
-
-	std::array<bool, UIInputStateClass::KEY_COUNT> keys {};
-	for (unsigned key = 1; key < keys.size(); key++) {
-		keys[key] = Host.Key_Down((int)key);
-	}
-	Input.Reconcile_Cancelled_Keys(keys);
-	Input.Reconcile_Cancelled_Mouse(Physical_Buttons());
-}
-
-
-void UIShellClass::Drop_Presses(void)
-{
-	Context->ProcessMouseLeave();
-	MouseInside = false;
-
-	for (unsigned button = 0; button < UIInputStateClass::BUTTON_COUNT; button++) {
-		UIInputOwner owner = Input.Mouse_Owner(button);
-		if (owner == UI_INPUT_IMGUI) {
-			UIDev_Mouse_Button((int)button, false);
-		} else if (owner == UI_INPUT_RML) {
-			Context->ProcessMouseButtonUp((int)button, Key_Modifiers());
-		}
-	}
-
-	Input.Cancel_Mouse();
-	Release_UI_Capture();
-}
-
-
-void UIShellClass::Release_UI_Capture(void)
-{
-	if (TookCapture) {
-		TookCapture = false;
-		Host.Release_Capture();
-	}
-}
-
-
-int UIShellClass::Key_Modifiers(void) const
+static int Key_Modifiers(void)
 {
 	int modifiers = 0;
 
-	if (Host.Key_Down(VK_SHIFT)) {
-		modifiers |= Rml::Input::KM_SHIFT;
-	}
-	if (Host.Key_Down(VK_CONTROL)) {
-		modifiers |= Rml::Input::KM_CTRL;
-	}
-	if (Host.Key_Down(VK_MENU)) {
-		modifiers |= Rml::Input::KM_ALT;
-	}
-	if (Host.Key_Toggled(VK_CAPITAL)) {
-		modifiers |= Rml::Input::KM_CAPSLOCK;
-	}
-	if (Host.Key_Toggled(VK_NUMLOCK)) {
-		modifiers |= Rml::Input::KM_NUMLOCK;
-	}
+	if ((GetKeyState(VK_CONTROL) & 0x8000) != 0) modifiers |= Rml::Input::KM_CTRL;
+	if ((GetKeyState(VK_SHIFT) & 0x8000) != 0) modifiers |= Rml::Input::KM_SHIFT;
+	if ((GetKeyState(VK_MENU) & 0x8000) != 0) modifiers |= Rml::Input::KM_ALT;
 
 	return(modifiers);
 }
 
 
-bool UIShellClass::Pointer_Owned(void) const
-{
-	return(!Modals.empty() || Input.Has_UI_Mouse() || (MouseInside && Context->IsMouseInteracting()));
-}
-
-
 /// <summary>
-/// Whether the interface decides the pointer's shape, as it does while a screen covers the game
-/// or the pointer rests on a screen shown beside the game.
+/// Converts a position in the window's client area into the overlay's own space.
+/// The overlay is laid out in physical pixels measured from the frame's top left corner,
+/// so the letterbox bars fall outside it and never become an edge click.
 /// </summary>
-bool UIShellClass::Owns_Pointer(void) const
+static void Client_Point_To_Overlay(POINT & point)
 {
-	return(Ready && Context != nullptr && Pointer_Owned());
-}
+	VideoScaleInfo const & scale = Video_Get_Scale_Info();
 
-
-/// <returns>True when the interface set the cursor, and the caller should leave it
-/// alone.</returns>
-bool UIShellClass::Handle_Set_Cursor(void)
-{
-	if (!Ready || !Pointer_Owned()) {
-		return(false);
-	}
-
-	UICursor request = System->Cursor_Request();
-	Host.Apply_Cursor(request);
-	AppliedCursor = request;
-	return(true);
-}
-
-
-void UIShellClass::Apply_Cursor_Request(void)
-{
-	if (!Pointer_Owned()) {
-		if (AppliedCursor.has_value()) {
-			Restore_Cursor();
-		}
-		return;
-	}
-
-	UICursor request = System->Cursor_Request();
-	if (AppliedCursor != request) {
-		Host.Apply_Cursor(request);
-		AppliedCursor = request;
-	}
-}
-
-
-void UIShellClass::Restore_Cursor(void)
-{
-	AppliedCursor.reset();
-	Host.Restore_Game_Cursor();
-}
-
-
-void UIShellClass::Drain_Deferred(void)
-{
-	DeferredWorkType work = Deferred;
-	Deferred = DeferredWorkType();
-
-#ifdef _DEBUG
-	if (work.ToggleDev) {
-		UIDev_Toggle(*Render);
-		Host.Mark_Overlay_Dirty();
-	}
-#endif
-
-	if (work.Resize) {
-		Apply_Dimensions();
-	}
-	if (work.DropFiles) {
-		Drop_Cached_Files();
-	}
-	if (work.DropPresses) {
-		Drop_Presses();
-	}
-	if (work.Leave) {
-		Context->ProcessMouseLeave();
-		MouseInside = false;
-	}
-	if (work.DevFocus >= 0) {
-		UIDev_Focus(work.DevFocus != 0);
-	}
-}
-
-
-static char const * const UI_REVEAL_SOUND = "EMBLEM.AUD";
-static const float UI_REVEAL_VOLUME = 64.0f / 255.0f;
-
-static char const * const UI_REVEAL_DONE = "UI: %s opened over %d passes in %d ms\n";
-
-
-bool UIShellClass::Advance_Reveal(UIViewClass & view, float full, int start, float & shown)
-{
-	float const ratio = Context->GetDensityIndependentPixelRatio();
-	int const elapsed = Clock().Milliseconds() - start;
-	shown = UI_Reveal_Width(full, ratio, elapsed, shown);
-
-	// The side bars stay up through the reveal's final wait.
-	if (shown >= full && UI_Reveal_Finished(full, ratio, elapsed)) {
-		view.Reveal_Done();
-		return(false);
-	}
-
-	view.Reveal_To(shown);
-	return(true);
-}
-
-
-void UIShellClass::Advance_Shown_Reveal(UIViewClass & view)
-{
-	if (!Revealing) {
-		return;
-	}
-
-	RevealPasses++;
-	Revealing = Advance_Reveal(view, RevealWidth, RevealStart, RevealShown);
-	if (!Revealing) {
-		Log(UI_REVEAL_DONE, view.Name(), RevealPasses, Clock().Milliseconds() - RevealStart);
+	if (!_DrawableOverlay) {
+		point.x -= scale.DestX;
+		point.y -= scale.DestY;
 	}
 }
 
 
 /// <summary>
-/// Advances the modal screen from the game's own message loops, where Run_Modal is not the
-/// one driving it.
+/// Reads the position a mouse message carries, in the overlay's space.
+/// The wheel reports in screen coordinates and everything else in the client area, which
+/// is the one difference the conversion has to make.
 /// </summary>
-void UIShellClass::Serve_Shown_Screen(void)
+static POINT Message_Point(UINT message, LPARAM lparam)
 {
-	if (!Ready || Modals.empty() || ModalClosing || InContext || InTick) {
-		return;
+	POINT point;
+	point.x = GET_X_LPARAM(lparam);
+	point.y = GET_Y_LPARAM(lparam);
+
+	if (message == WM_MOUSEWHEEL) {
+		ScreenToClient(MainWindow, &point);
 	}
 
-	Advance_Shown_Reveal(*Modals.back());
-
-	Tick();
-	Host.Mark_Overlay_Dirty();
-	Host.Present_If_Dirty();
+	Client_Point_To_Overlay(point);
+	return(point);
 }
 
 
-bool UIShellClass::Init(void)
+/// <summary>
+/// Records that something the shell draws has to be put on screen again.
+/// Only the overlay's flag is set. The game's frame is left alone so that a present made
+/// for a document costs the overlay's draw calls and not the frame's pixels; both resize
+/// paths mark the frame themselves, because a new target needs the frame uploaded again.
+/// </summary>
+static void Mark_Overlay_Dirty(void)
 {
-	if (Ready) {
+	_OverlayIsDirty = true;
+}
+
+
+Rml::Context * UI_Overlay_Context(void)
+{
+	return(_Context);
+}
+
+
+bool UI_Modal_Is_Shown(void)
+{
+	return(_ModalDepth > 0);
+}
+
+
+void UI_Mark_Overlay_Dirty(void)
+{
+	Mark_Overlay_Dirty();
+}
+
+
+/// <summary>
+/// Points the context at where the frame lands and at the scale it is drawn.
+/// One authored density-independent pixel is one game logical unit, so a document authored
+/// at a legacy dialog's size keeps that size on screen while its text is rasterized at the
+/// physical resolution.
+/// </summary>
+static void Apply_Scale_Info(void)
+{
+	if (_Context == nullptr) {
+		return;
+	}
+
+	VideoScaleInfo const & scale = Video_Get_Scale_Info();
+	if (scale.DestWidth <= 0 || scale.DestHeight <= 0) {
+		return;
+	}
+
+	_Context->SetDimensions(_DrawableOverlay ?
+		Rml::Vector2i(scale.DrawableWidth, scale.DrawableHeight) :
+		Rml::Vector2i(scale.DestWidth, scale.DestHeight));
+	_Context->SetDensityIndependentPixelRatio(std::min(scale.ScaleX, scale.ScaleY));
+	Mark_Overlay_Dirty();
+}
+
+
+void UI_Set_Drawable_Overlay(bool enabled)
+{
+	_DrawableOverlay = enabled;
+	Apply_Scale_Info();
+}
+
+
+/// <summary>
+/// Starts the shell on the running renderer.
+/// </summary>
+/// <returns>bool; Is the shell ready? A false return leaves the game running without one.</returns>
+bool UI_Init(void)
+{
+	if (_Initialized) {
 		return(true);
 	}
 
-	if (!Render->Init()) {
+	if (!UI_Render_Init()) {
+		DebugString("[UI] The overlay renderer could not be started.\n");
 		return(false);
 	}
 
-	Rml::SetSystemInterface(System.get());
-	if (File != nullptr) {
-		Rml::SetFileInterface(File.get());
-	}
-	Rml::SetRenderInterface(Render.get());
+	Rml::SetSystemInterface(UI_System_Interface());
+	Rml::SetFileInterface(UI_File_Interface());
+	Rml::SetRenderInterface(UI_Render_Interface());
+
+	// One font engine serves the whole process. This one answers for the game's own bitmap
+	// sheets and hands every other family to RmlUi's FreeType engine unchanged.
+	Rml::SetFontEngineInterface(UI_Font_Interface());
 
 	if (!Rml::Initialise()) {
-		Log("UI: RmlUi did not initialize\n");
-		Render->Shutdown();
+		DebugString("[UI] RmlUi could not be started.\n");
+		UI_Render_Shutdown();
 		return(false);
 	}
 
-	UIFrameRect frame = Host.Frame();
-	Context = Rml::CreateContext("main", Rml::Vector2i(frame.Width, frame.Height));
-	if (Context == nullptr) {
-		Log("UI: the context could not be created\n");
+	VideoScaleInfo const & scale = Video_Get_Scale_Info();
+	_Context = Rml::CreateContext("game",
+		Rml::Vector2i(std::max(scale.DestWidth, 1), std::max(scale.DestHeight, 1)));
+
+	if (_Context == nullptr) {
+		DebugString("[UI] The RmlUi context could not be created.\n");
 		Rml::Shutdown();
-		Render->Shutdown();
+		UI_Render_Shutdown();
 		return(false);
 	}
 
-	Apply_Dimensions();
+	// The shipped font loads by bare name, so it is found in ui/ or in a mix on the same
+	// terms as everything else a document names.
+	if (!Rml::LoadFontFace("LatoLatin-Regular.ttf")) {
+		DebugString("[UI] The shipped font could not be loaded.\n");
+	}
 
-	UI_Register_Surface_Element();
-	Fonts->Register();
+	UI_Surface_Element_Init();
+	UI_Dev_Init();
 
-	Ready = true;
-	Log("UI: RmlUi %s ready over a %dx%d frame at %.2f pixels per dp\n",
-		Rml::GetVersion().c_str(), frame.Width, frame.Height, Context->GetDensityIndependentPixelRatio());
+	Apply_Scale_Info();
+	_LastTickTime = Host_Milliseconds();
+	_Initialized = true;
+
+	DebugString("[UI] Shell started at %dx%d.\n", scale.DestWidth, scale.DestHeight);
 	return(true);
 }
 
 
-void UIShellClass::Shutdown(void)
+void UI_Shutdown(void)
 {
-	if (!Ready) {
+	if (!_Initialized) {
 		return;
 	}
 
-	Ready = false;
-	Modals.clear();
-	Services.clear();
-	ModalClosing = false;
+	_Changing = true;
 
-	if (Input.Gesture_Owner() != UI_INPUT_NONE) {
-		Drop_Presses();
-	}
-	Input.Reset();
-	if (AppliedCursor.has_value()) {
-		Restore_Cursor();
-	}
-
-	for (UIViewClass * view : Modeless) {
-		view->Release();
-	}
-	Modeless.clear();
-	ModelessRevealing = nullptr;
-
-	UIDev_Shutdown(*Render);
-
-	Deferred = DeferredWorkType();
-
-	Rml::RemoveContext("main");
-	Context = nullptr;
-
-	Rml::Shutdown();
-	Render->Shutdown();
-	Fonts->Shutdown();
-}
-
-
-bool UIShellClass::Screen_Shown(void) const
-{
-	return(!Modals.empty() || ModalClosing);
-}
-
-
-
-UIViewClass * UIShellClass::Modal(void) const
-{
-	return(Modals.empty() ? nullptr : Modals.back());
-}
-
-
-UIServiceCallback const * UIShellClass::Running_Service(void) const
-{
-	return(Services.empty() ? nullptr : Services.back());
-}
-
-
-int UIShellClass::Modal_Depth(void) const
-{
-	return((int)Modals.size());
-}
-
-
-bool UIShellClass::Is_Modeless_Shown(UIViewClass const & view) const
-{
-	return(std::find(Modeless.begin(), Modeless.end(), &view) != Modeless.end());
-}
-
-
-void UIShellClass::On_Video_Change(void)
-{
-	if (!Ready) {
-		return;
-	}
-
-	if (InContext) {
-		Deferred.Resize = true;
-	} else {
-		Apply_Dimensions();
-	}
-
-	Host.Mark_Overlay_Dirty();
-}
-
-
-/// <summary>
-/// Drops the pictures, style sheets, templates and fonts read from the archives. A screen
-/// already shown keeps its layout and style sheets but draws its pictures and text from the
-/// copies read again; the next one opened is built anew.
-/// </summary>
-void UIShellClass::On_Archives_Change(int side)
-{
-	Side = side;
-
-	if (!Ready) {
-		return;
-	}
-
-	if (InContext) {
-		Deferred.DropFiles = true;
-	} else {
-		Drop_Cached_Files();
-	}
-
-	Host.Mark_Overlay_Dirty();
-}
-
-
-/// <summary>
-/// The mounted side's style sheet name, empty before a side is mounted; the file may not exist.
-/// </summary>
-std::string UIShellClass::Side_Sheet(void) const
-{
-	std::string name = Host.Side_Name(Side);
-	if (Side < 0 || name.empty()) {
-		return(std::string());
-	}
-
-	std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return((char)std::tolower(c)); });
-	return("side-" + name + ".rcss");
-}
-
-
-/// <summary>
-/// Advances the interface by one pass. A call made while the toolkit is already running is
-/// ignored rather than nested, so it is safe from anywhere.
-/// </summary>
-void UIShellClass::Tick(void)
-{
-	if (!Ready || InTick || InContext) {
-		return;
-	}
-
-	UIReentryGuardClass ticking(InTick);
-
-	Drain_Deferred();
-	Reconcile_Held_Input();
-
-	if (ModelessRevealing != nullptr
-		&& !Advance_Reveal(*ModelessRevealing, ModelessRevealWidth, ModelessRevealStart, ModelessRevealShown)) {
-		Log(UI_REVEAL_DONE, ModelessRevealing->Name(), 0, Clock().Milliseconds() - ModelessRevealStart);
-		ModelessRevealing = nullptr;
-	}
-
-	{
-		UIReentryGuardClass updating(InContext);
-		Context->Update();
-		UIDev_Tick();
-	}
-
-	for (UIViewClass * view : Modals) {
-		view->Placed();
-	}
-	for (UIViewClass * view : Modeless) {
-		view->Placed();
-	}
-
-	// Positions a view sets while placed are laid out before this pass is drawn.
-	{
-		UIReentryGuardClass updating(InContext);
-		Context->Update();
-	}
-
-	Apply_Cursor_Request();
-
-	bool devactive = UIDev_Active();
-	if (Documents_Visible() || devactive || DevWasActive) {
-		Host.Mark_Overlay_Dirty();
-	}
-	DevWasActive = devactive;
-}
-
-
-void UIShellClass::Render_Overlay(void)
-{
-	if (!Ready || InContext || Host.Movie_Playing()) {
-		return;
-	}
-
-	UIFrameRect frame = Host.Frame();
-	if (frame.Width <= 0 || frame.Height <= 0) {
-		return;
-	}
-
-	Render->Begin_Frame(frame.X, frame.Y, frame.Width, frame.Height);
-
-	bool documents = Documents_Visible();
-	bool overlays = UIDev_Active();
-
-	if (documents) {
-		UIReentryGuardClass rendering(InContext);
-		Context->Render();
-	}
-
-	if (overlays) {
-		Render->Begin_Dev_Frame(frame.X, frame.Y, frame.Width, frame.Height);
-		UIDev_Render(*Render);
-	}
-
-	Drain_Deferred();
-}
-
-
-bool UIShellClass::Handle_Mouse_Move(int x, int y, int modifiers)
-{
-	UIPointerPosition position = Pointer_Position(x, y);
-
-	UIDev_Mouse_Position(position.X, position.Y);
-	if (UIDev_Wants_Mouse()) {
-		Host.Mark_Overlay_Dirty();
-		return(false);
-	}
-
-	if (Input.Has_UI_Mouse() || position.Inside) {
-		Context->ProcessMouseMove(position.X, position.Y, modifiers);
-		MouseInside = position.Inside;
-		Host.Mark_Overlay_Dirty();
-	} else if (MouseInside) {
-		Context->ProcessMouseLeave();
-		MouseInside = false;
-		Host.Mark_Overlay_Dirty();
-	}
-
-	return(false);
-}
-
-
-bool UIShellClass::Handle_Button_Down(int button, int x, int y, int modifiers)
-{
-	Input.Reconcile_Cancelled_Mouse(Physical_Buttons());
-
-	if (Input.Mouse_Owner((unsigned)button) == UI_INPUT_SUPPRESSED) {
-		Host.Mark_Overlay_Dirty();
-		return(true);
-	}
-
-	UIPointerPosition position = Pointer_Position(x, y);
-	bool haduimouse = Input.Has_UI_Mouse();
-	UIInputOwner owner = UI_INPUT_GAME;
-
-	if (UIDev_Active()) {
-		UIDev_Mouse_Position(position.X, position.Y);
-		if (UIDev_Mouse_Button(button, true)) {
-			owner = UI_INPUT_IMGUI;
-		}
-	}
-
-	if (owner == UI_INPUT_GAME) {
-		bool feed = position.Inside || Input.Gesture_Owner() != UI_INPUT_NONE;
-		if (feed) {
-			Context->ProcessMouseMove(position.X, position.Y, modifiers);
-			MouseInside = position.Inside;
-		}
-		if (!Modals.empty()) {
-			if (feed) {
-				Context->ProcessMouseButtonDown(button, modifiers);
-			}
-			owner = UI_INPUT_RML;
-		} else if (feed && !Context->ProcessMouseButtonDown(button, modifiers)) {
-			owner = UI_INPUT_RML;
-		}
-	}
-
-	UIInputOwner latched = Input.Press_Mouse((unsigned)button, owner);
-	if (!haduimouse && Input.Has_UI_Mouse() && !TookCapture) {
-		TookCapture = Host.Take_Capture();
-	}
-
-	Host.Mark_Overlay_Dirty();
-	return(UI_Consumes_Input(latched));
-}
-
-
-bool UIShellClass::Handle_Button_Up(int button, int x, int y, int modifiers)
-{
-	UIPointerPosition position = Pointer_Position(x, y);
-	UIInputOwner owner = Input.Release_Mouse((unsigned)button);
-
-	if (owner == UI_INPUT_IMGUI) {
-		UIDev_Mouse_Position(position.X, position.Y);
-		UIDev_Mouse_Button(button, false);
-	} else {
-		if (UIDev_Active()) {
-			UIDev_Mouse_Button(button, false);
-		}
-		if (owner == UI_INPUT_RML) {
-			Context->ProcessMouseMove(position.X, position.Y, modifiers);
-			Context->ProcessMouseButtonUp(button, modifiers);
-			MouseInside = position.Inside;
-		}
-	}
-
-	if (!Input.Has_UI_Mouse()) {
-		Release_UI_Capture();
-	}
-
-	Host.Mark_Overlay_Dirty();
-	return(UI_Consumes_Input(owner));
-}
-
-
-bool UIShellClass::Handle_Wheel(int x, int y, float delta, bool horizontal, int modifiers)
-{
-	UIPointerPosition position = Pointer_Position(x, y);
-
-	if (!horizontal && UIDev_Active()) {
-		UIDev_Mouse_Position(position.X, position.Y);
-		if (UIDev_Mouse_Wheel(delta)) {
-			Host.Mark_Overlay_Dirty();
-			return(true);
-		}
-	}
-
-	if (!position.Inside) {
-		return(false);
-	}
-
-	Rml::Vector2f movement = horizontal ? Rml::Vector2f(delta, 0.0f) : Rml::Vector2f(0.0f, -delta);
-	bool consumed = !Context->ProcessMouseWheel(movement, modifiers);
-	Host.Mark_Overlay_Dirty();
-	return(consumed);
-}
-
-
-bool UIShellClass::Handle_Key(bool down, int code, bool repeat, int modifiers)
-{
-	unsigned virtualkey = (unsigned)(code & 0xFF);
-	Rml::Input::KeyIdentifier key = UI_Key_Identifier((int)virtualkey);
-
-	if (!down) {
-		UIInputOwner owner = Input.Release_Key(virtualkey);
-		if (owner == UI_INPUT_IMGUI) {
-			UIDev_Key((int)virtualkey, false);
-		} else if (owner != UI_INPUT_SUPPRESSED) {
-			if (UIDev_Active()) {
-				UIDev_Key((int)virtualkey, false);
-			}
-			if (key != Rml::Input::KI_UNKNOWN) {
-				Context->ProcessKeyUp(key, modifiers);
-			}
-		}
-		Host.Mark_Overlay_Dirty();
-		return(UI_Consumes_Input(owner));
-	}
-
-	if (!repeat) {
-		Input.Release_Key(virtualkey);
-	}
-
-	Rml::Element * textarea = Context->GetFocusElement();
-	if (textarea != nullptr && textarea->GetTagName() != "textarea") {
-		textarea = nullptr;
-	}
-
-	UIInputOwner owner = Input.Key_Owner(virtualkey);
-	if (owner != UI_INPUT_NONE) {
-		if (owner == UI_INPUT_IMGUI) {
-			UIDev_Key((int)virtualkey, true);
-		} else if (owner == UI_INPUT_RML && key != Rml::Input::KI_UNKNOWN) {
-			Context->ProcessKeyDown(key, modifiers);
-		}
-	} else {
-		if (UIDev_Key((int)virtualkey, true)) {
-			owner = UI_INPUT_IMGUI;
-		} else if (!Modals.empty()) {
-			if (key != Rml::Input::KI_UNKNOWN) {
-				Context->ProcessKeyDown(key, modifiers);
-			}
-			owner = UI_INPUT_RML;
-		} else if (key == Rml::Input::KI_UNKNOWN) {
-			owner = UI_INPUT_GAME;
-		} else {
-			bool propagated = Context->ProcessKeyDown(key, modifiers);
-			owner = (!propagated || Text_Input_Focused()) ? UI_INPUT_RML : UI_INPUT_GAME;
-		}
-		Input.Press_Key(virtualkey, owner);
-	}
-
-	// A text area takes its newline as typed text, and SDL types none for Enter.
-	if (owner == UI_INPUT_RML && key == Rml::Input::KI_RETURN && textarea != nullptr && Context->GetFocusElement() == textarea) {
-		Context->ProcessTextInput('\n');
-	}
-
-	Host.Mark_Overlay_Dirty();
-	return(UI_Consumes_Input(owner));
-}
-
-
-bool UIShellClass::Handle_Text(char32_t code)
-{
-	if (code < 32 || code == 127) {
-		return(false);
-	}
-
-	if (UIDev_Active()) {
-		bool wanted;
-		if (code > 0xFFFF) {
-			char32_t offset = code - 0x10000;
-			wanted = UIDev_Character((wchar_t)(0xD800 + (offset >> 10)));
-			wanted = UIDev_Character((wchar_t)(0xDC00 + (offset & 0x3FF))) || wanted;
-		} else {
-			wanted = UIDev_Character((wchar_t)code);
-		}
-		if (wanted) {
-			Host.Mark_Overlay_Dirty();
-			return(true);
-		}
-	}
-
-	bool consumed = !Context->ProcessTextInput((Rml::Character)code);
-	Host.Mark_Overlay_Dirty();
-	return(consumed);
-}
-
-
-/// <summary>
-/// Shows a screen and does not return until it closes. The caller owns the view, which is
-/// released on the way out whatever closed it.
-/// </summary>
-/// <param name="service">Run once a pass. Returning true closes the screen with
-/// UI_RESULT_SESSION_ENDED, which is how the game ends a screen the player did not
-/// answer.</param>
-/// <returns>What closed the screen. UI_RESULT_FAILED_TO_OPEN means it never opened, and
-/// the caller should carry on as though the player had chosen nothing.</returns>
-UIResult UIShellClass::Run_Modal(UIViewClass & view, UIServiceCallback const & service, bool hideparent)
-{
-	if (!Ready) {
-		Log("UI: %s cannot open; the interface system did not start\n", view.Name());
-		Report_Open_Error(view, "The interface system did not start.");
-		return(UI_RESULT_FAILED_TO_OPEN);
-	}
-	if (!Fonts->Shipped_Face_Loaded()) {
-		Log("UI: %s needs %s, which did not load\n", view.Name(), UI_SHIPPED_FONT_FILE);
-		Report_Open_Error(view, "Arimo.ttf did not load.");
-		return(UI_RESULT_FAILED_TO_OPEN);
-	}
-
-	if (Revealing && !Modals.empty()) {
-		Modals.back()->Reveal_Done();
-		Revealing = false;
-	}
-
-	RevealShown = 0.0f;
-	RevealStart = Clock().Milliseconds();
-	Fonts->Load_Game_Fonts();
-	Fonts->Apply_Policy();
-
-	if (!Prepare_View(view)) {
-		Report_Open_Error(view, Render->Error()[0] != '\0' ? Render->Error() : System->First_Error().c_str());
-		return(UI_RESULT_FAILED_TO_OPEN);
-	}
-
-	view.Presenter().Refresh();
-	view.Sync();
-
-	if (Input.Gesture_Owner() != UI_INPUT_NONE) {
-		Drop_Presses();
-	}
-	Quarantine_Held_Input();
-
-	char label[160];
-
-	UIViewClass * covered = (hideparent && !Modals.empty()) ? Modals.back() : nullptr;
-	if (covered != nullptr) {
-		covered->Hide();
-	}
-
-	Modals.push_back(&view);
-	Services.push_back(&service);
-	view.Show(true);
-
-	Tick();
-	if (Render->Error()[0] != '\0') {
-		Log("UI: %s could not be shown (%s)\n", view.Name(), Render->Error());
-		view.Release();
-		Modals.pop_back();
-		Services.pop_back();
-		Uncover(covered);
-		Report_Open_Error(view, Render->Error());
-		return(UI_RESULT_FAILED_TO_OPEN);
-	}
-
-	RevealWidth = Host.Animate_Screens() ? view.Reveal_Width() : 0.0f;
-	RevealShown = 0.0f;
-	RevealStart = Clock().Milliseconds();
-	RevealPasses = 1;
-	Revealing = RevealWidth > 0.0f;
-	if (Revealing) {
-		Advance_Shown_Reveal(view);
-		Tick();
-	}
-
-	Host.Mark_Overlay_Dirty();
-	std::snprintf(label, sizeof(label), "%s shown", view.Name());
-	Render->Log_Resource_Counts(label);
-
-	Host.Clear_Keyboard_Queue();
-	if (Revealing) {
-		Host.Play_Sample(UI_REVEAL_SOUND, UI_REVEAL_VOLUME);
-	}
-
-	UIResult result = UI_RESULT_SESSION_ENDED;
-
-	while (true) {
-		bool ended = service();
-		if (!Ready) {
-			break;
-		}
-
-		view.Presenter().Refresh();
-		view.Presenter().Drain();
-		view.Sync();
-
-		if (ended) {
-			break;
-		}
-		if (view.Presenter().Result.has_value()) {
-			result = *view.Presenter().Result;
-			break;
-		}
-
-		Advance_Shown_Reveal(view);
-
-		Tick();
-		Host.Mark_Overlay_Dirty();
-		Host.Present_If_Dirty();
-		if (!Revealing) {
-			RevealShown = 0.0f;
-		}
-	}
-
-	ModalClosing = true;
-	if (Ready && Input.Gesture_Owner() != UI_INPUT_NONE) {
-		Drop_Presses();
-	}
-	Input.Cancel_UI();
-	view.Presenter().Discard();
-	view.Release();
-
-	if (Ready) {
-		UIReentryGuardClass updating(InContext);
-		Context->Update();
-	}
-
-	if (!Modals.empty() && Modals.back() == &view) {
-		Modals.pop_back();
-		Services.pop_back();
-	}
-
-	Revealing = false;
-	RevealShown = 0.0f;
-	Uncover(covered);
-	ModalClosing = false;
-
-	if (Ready) {
-		Host.Mark_Overlay_Dirty();
-		std::snprintf(label, sizeof(label), "%s closed", view.Name());
-		Render->Log_Resource_Counts(label);
-		System->Reset_Cursor_Request();
-		Apply_Cursor_Request();
-		Host.Clear_Keyboard_Queue();
-		Host.Focus_Main_Window();
-	}
-
-	return(result);
-}
-
-
-void UIShellClass::Uncover(UIViewClass * covered)
-{
-	if (covered == nullptr || !Ready || Modals.empty() || Modals.back() != covered) {
-		return;
-	}
-
-	covered->Show(true);
-}
-
-
-bool UIShellClass::Prepare_View(UIViewClass & view)
-{
-	Render->Clear_Error();
-	System->Clear_Error();
-	int errors = System->Error_Count();
-
-	bool ready = view.Prepare(*this) && System->Error_Count() == errors && Render->Error()[0] == '\0';
-	if (!ready) {
-		Log("UI: %s could not be prepared (%s)\n", view.Name(),
-			Render->Error()[0] != '\0' ? Render->Error() : "see the toolkit's log above");
-		view.Release();
-	}
-	return(ready);
-}
-
-
-void UIShellClass::Report_Open_Error(UIViewClass const & view, char const * reason)
-{
-	std::string message = std::string("Cannot open ") + view.Name() + ".\n\n";
-	message += reason[0] != '\0' ? reason : "The screen could not be loaded.";
-	message += "\n\nRestore the ui folder supplied with this build beside the executable."
-		" Check the debug log for details and any replacement UI files in the game data folders.";
-	Host.Show_Error(message.c_str());
-}
-
-
-/// <summary>
-/// Puts a screen up beside the game and returns at once. The caller owns the view and must
-/// keep it alive until Hide_Modeless. With reveal set, the screen slides in as a modal one
-/// does, advancing with each Tick, unless a modal screen is up or animations are off.
-/// </summary>
-/// <returns>False when the screen could not be opened, and nothing is shown.</returns>
-bool UIShellClass::Show_Modeless(UIViewClass & view, bool reveal)
-{
-	if (!Ready || !Fonts->Shipped_Face_Loaded() || InContext) {
-		return(false);
-	}
-
-	Fonts->Load_Game_Fonts();
-	Fonts->Apply_Policy();
-
-	if (!Prepare_View(view)) {
-		return(false);
-	}
-
-	view.Presenter().Refresh();
-	view.Sync();
-	view.Show(false);
-	Modeless.push_back(&view);
-
-	if (reveal && Modals.empty() && ModelessRevealing == nullptr && Host.Animate_Screens()) {
-		{
-			UIReentryGuardClass updating(InContext);
-			Context->Update();
-		}
-		ModelessRevealWidth = view.Reveal_Width();
-		ModelessRevealShown = 0.0f;
-		ModelessRevealStart = Clock().Milliseconds();
-		if (ModelessRevealWidth > 0.0f && Advance_Reveal(view, ModelessRevealWidth, ModelessRevealStart, ModelessRevealShown)) {
-			ModelessRevealing = &view;
-			Host.Play_Sample(UI_REVEAL_SOUND, UI_REVEAL_VOLUME);
-		}
-	}
-
-	Refresh();
-
-	char label[160];
-	std::snprintf(label, sizeof(label), "%s shown beside the game", view.Name());
-	Render->Log_Resource_Counts(label);
-	return(true);
-}
-
-
-void UIShellClass::Hide_Modeless(UIViewClass & view)
-{
-	auto const unlisted = std::remove(Modeless.begin(), Modeless.end(), &view);
-	bool const listed = unlisted != Modeless.end();
-	Modeless.erase(unlisted, Modeless.end());
-	if (ModelessRevealing == &view) {
-		ModelessRevealing = nullptr;
-	}
-	view.Release();
-
-	if (listed && Ready) {
-		char label[160];
-		std::snprintf(label, sizeof(label), "%s hidden", view.Name());
-		Render->Log_Resource_Counts(label);
-	}
-
-	if (Ready && !InContext) {
-		{
-			UIReentryGuardClass updating(InContext);
-			Context->Update();
-		}
-		Host.Mark_Overlay_Dirty();
-		Host.Present_Now();
-	}
-}
-
-
-void UIShellClass::Play_Click(void)
-{
-	Host.Play_Click();
-}
-
-
-UIClockClass & UIShellClass::Clock(void)
-{
-	static UIHostClockClass clock(Host);
-	return(clock);
-}
-
-
-/// <summary>
-/// Advances the interface and presents it at once, rather than at the next frame.
-/// </summary>
-void UIShellClass::Refresh(void)
-{
-	if (!Ready || InContext) {
-		return;
-	}
-
-	Tick();
-	Host.Mark_Overlay_Dirty();
-
-	Host.Present_Now();
-}
-
-
-/// <returns>True when the interface took the event, and the game must not act on it.
-/// A notification such as a lost capture is acted on and still answered false, because the
-/// game needs it too.</returns>
-bool UIShellClass::Handle_Window_Event(WindowEvent const & event)
-{
-	if (!Ready || InHook) {
-		return(false);
-	}
-
-	bool const key = (event.Type == WINDOW_EVENT_KEY_DOWN || event.Type == WINDOW_EVENT_KEY_UP);
-
-#ifdef _DEBUG
-	if (Host.Developer_Keys_Armed() && key && !event.System && event.VirtualKey == VK_F6) {
-		if (event.Type == WINDOW_EVENT_KEY_DOWN && !event.Repeat) {
-			Deferred.ToggleDev = true;
-		}
-		return(true);
-	}
+#ifndef NDEBUG
+	_TestDocument = nullptr;
 #endif
 
-	if (event.Type == WINDOW_EVENT_CAPTURE_LOST) {
-		if (Input.Gesture_Owner() != UI_INPUT_NONE) {
-			TookCapture = false;
-			if (InContext) {
-				Deferred.DropPresses = true;
-			} else {
-				UIReentryGuardClass hooking(InHook);
-				Drop_Presses();
-			}
-		}
-		return(false);
-	}
+	UI_Dev_Shutdown();
+	UI_Mode_Icon_Shutdown();
+	UI_Surface_Element_Shutdown();
 
-	if (event.Type == WINDOW_EVENT_FOCUS_GAINED || event.Type == WINDOW_EVENT_FOCUS_LOST) {
-		bool activated = (event.Type == WINDOW_EVENT_FOCUS_GAINED);
-		if (InContext) {
-			Deferred.DevFocus = activated ? 1 : 0;
-		} else {
-			UIDev_Focus(activated);
-		}
-		if (!activated) {
-			if (Input.Gesture_Owner() != UI_INPUT_NONE) {
-				if (InContext) {
-					Deferred.DropPresses = true;
-				} else {
-					UIReentryGuardClass hooking(InHook);
-					Drop_Presses();
-				}
-			}
-			if (MouseInside) {
-				if (InContext) {
-					Deferred.Leave = true;
-				} else {
-					UIReentryGuardClass hooking(InHook);
-					Context->ProcessMouseLeave();
-					MouseInside = false;
-				}
-			}
-			Input.Cancel_Keys();
-			Release_UI_Capture();
-		} else if (Active()) {
-			Quarantine_Held_Input();
-		}
-		return(false);
-	}
+	_Context = nullptr;
+	Rml::Shutdown();
+	UI_Font_Shutdown();
+	UI_Render_Shutdown();
 
-	// System keys, such as those pressed with Alt held, belong to the game.
-	if (!Input_Event(event.Type) || (key && event.System)) {
-		return(false);
-	}
-
-	if (InContext || !Active()) {
-		return(false);
-	}
-
-	if (ModalClosing) {
-		return(true);
-	}
-
-	UIReentryGuardClass hooking(InHook);
-	bool consumed = Handle_Input_Event(event);
-
-	if (!Modals.empty()) {
-		consumed = true;
-	}
-
-	return(consumed);
+	_Initialized = false;
+	_OverlayIsDirty = false;
+	_CaptureButton = -1;
+	_Changing = false;
 }
 
 
-bool UIShellClass::Handle_Input_Event(WindowEvent const & event)
+void UI_On_Resize(void)
 {
-	switch (event.Type) {
-		case WINDOW_EVENT_MOUSE_MOVE:
-			return(Handle_Mouse_Move(event.X, event.Y, Rml_Modifiers(event.Modifiers)));
+	if (!_Initialized) {
+		return;
+	}
 
-		case WINDOW_EVENT_MOUSE_DOWN:
-			return(Handle_Button_Down((int)event.Button, event.X, event.Y, Rml_Modifiers(event.Modifiers)));
+	Apply_Scale_Info();
+}
 
-		case WINDOW_EVENT_MOUSE_UP:
-			return(Handle_Button_Up((int)event.Button, event.X, event.Y, Rml_Modifiers(event.Modifiers)));
 
-		case WINDOW_EVENT_MOUSE_WHEEL:
-			return(Handle_Wheel(event.X, event.Y, event.Wheel, event.Horizontal, Rml_Modifiers(event.Modifiers)));
+/// <summary>
+/// Advances layout and animation for documents no modal loop is running.
+/// Called from Main_Loop beside Map.Input, on wall-clock time, so nothing here reads or
+/// advances a deterministic game timer.
+/// </summary>
+void UI_Tick(void)
+{
 
-		case WINDOW_EVENT_KEY_DOWN:
-		case WINDOW_EVENT_KEY_UP:
-			return(Handle_Key(event.Type == WINDOW_EVENT_KEY_DOWN, event.VirtualKey, event.Repeat, Rml_Modifiers(event.Modifiers)));
+	// The service points nest: a dialog driver's Call_Back runs inside a loop that already
+	// ticked. A nested request is dropped rather than updating the context twice, which is
+	// what keeps a pump reached from inside an update out of it.
+	static bool ticking = false;
 
-		case WINDOW_EVENT_TEXT:
-			return(Handle_Text(event.Text));
+	if (!_Initialized || _Context == nullptr || _Changing || ticking) {
+		return;
+	}
+
+	ticking = true;
+
+	// The icon reports the game's own state rather than a screen's, so it is serviced even
+	// while a modal runner owns the context. It takes itself off screen while one is up.
+	UI_Mode_Icon_Service();
+
+	if (_RunningModal > 0) {
+		ticking = false;
+		return;
+	}
+
+	unsigned int const now = Host_Milliseconds();
+	double const elapsed = (double)(now - _LastTickTime) / 1000.0;
+	_LastTickTime = now;
+
+	_Context->Update();
+	UI_Message_Box_Service();
+
+	// RmlUi cannot say whether it needs redrawing, so anything on screen marks the overlay
+	// on every tick and the present pacing caps the rate.
+	if (_Context->GetNumDocuments() > 0 || UI_Dev_Is_Open()) {
+		Mark_Overlay_Dirty();
+	}
+
+	if (UI_Dev_Is_Open()) {
+		VideoScaleInfo const & scale = Video_Get_Scale_Info();
+		UI_Dev_New_Frame(_DrawableOverlay ? scale.DrawableWidth : scale.DestWidth,
+			_DrawableOverlay ? scale.DrawableHeight : scale.DestHeight, elapsed);
+	}
+
+	ticking = false;
+}
+
+
+void UI_Render_Overlay(void)
+{
+	if (!_Initialized || _Context == nullptr) {
+		return;
+	}
+
+	VideoScaleInfo const & scale = Video_Get_Scale_Info();
+	if (_DrawableOverlay) {
+		UI_Render_Begin(0, 0, scale.DrawableWidth, scale.DrawableHeight);
+	} else {
+		UI_Render_Begin(scale.DestX, scale.DestY, scale.DestWidth, scale.DestHeight);
+	}
+
+	_Context->Render();
+	UI_Dev_Render();
+
+	UI_Render_End();
+	_OverlayIsDirty = false;
+}
+
+
+bool UI_Overlay_Is_Dirty(void)
+{
+	return(_OverlayIsDirty);
+}
+
+
+/// <summary>
+/// Lays out and presents what the shell draws.
+/// A screen that has no loop of its own -- the wait box, the progress box -- is on screen
+/// only when something else pumps, so this is the equivalent of the synchronous WM_PAINT
+/// those boxes were repainted with.
+/// </summary>
+/// <param name="immediate">Present whether or not the pacing is ready for another frame.
+/// A box that must be seen before a long operation begins gets no second chance.</param>
+void UI_Paint_Now(bool immediate)
+{
+	UI_Tick();
+
+	if (immediate) {
+		Video_Present();
+	} else {
+		Video_Present_If_Dirty();
+	}
+}
+
+
+#ifndef NDEBUG
+/// <summary>
+/// Shows or hides the document that proves the shell renders, clips and takes input.
+/// Debug builds only; it exists to be looked at, not to be shipped.
+/// </summary>
+static void Toggle_Test_Document(void)
+{
+	if (_Context == nullptr) {
+		return;
+	}
+
+	_Changing = true;
+
+	if (_TestDocument != nullptr) {
+		_TestDocument->Close();
+		_TestDocument = nullptr;
+		DebugString("[UI] Test document closed.\n");
+	} else {
+		_TestDocument = _Context->LoadDocument("uitest.rml");
+		if (_TestDocument != nullptr) {
+			_TestDocument->Show();
+			DebugString("[UI] Test document shown.\n");
+		} else {
+			DebugString("[UI] Test document uitest.rml could not be loaded.\n");
+		}
+	}
+
+	_Changing = false;
+
+	// Closing marks the overlay too, so the pixels a hidden document left behind go away.
+	Mark_Overlay_Dirty();
+}
+
+
+/// <summary>
+/// Answers the developer keys the shell owns.
+/// </summary>
+/// <returns>bool; Was the key one of them?</returns>
+static bool Handle_Developer_Key(WPARAM key)
+{
+	if ((GetKeyState(VK_CONTROL) & 0x8000) == 0 || (GetKeyState(VK_SHIFT) & 0x8000) == 0) {
+		return(false);
+	}
+
+	switch (key) {
+		case 'U':
+			Toggle_Test_Document();
+			return(true);
+
+		case 'I':
+			UI_Dev_Toggle();
+			Mark_Overlay_Dirty();
+			return(true);
 
 		default:
 			return(false);
 	}
+}
+#endif
+
+
+/// <summary>
+/// Opens an exclusive input scope for a modal document.
+/// The keyboard queue is cleared so a key pressed before the screen opened cannot be read
+/// by whatever runs underneath it, and the screen is marked changing first so that the
+/// message pump inside Keyboard->Clear() cannot re-enter it.
+/// </summary>
+static void Enter_Modal_Scope(void)
+{
+	bool const changing = _Changing;
+	_Changing = true;
+
+	_ModalDepth++;
+
+	if (Keyboard != nullptr) {
+		Keyboard->Clear();
+	}
+
+	_Changing = changing;
+}
+
+
+/// <summary>
+/// Closes the input scope a modal document opened, dropping any capture it still holds.
+/// </summary>
+static void Leave_Modal_Scope(void)
+{
+	if (_ModalDepth <= 0) {
+		return;
+	}
+
+	bool const changing = _Changing;
+	_Changing = true;
+
+	_ModalDepth--;
+
+	if (_CaptureButton != -1) {
+		_CaptureButton = -1;
+		if (GetCapture() == MainWindow) {
+			ReleaseCapture();
+		}
+	}
+
+	if (Keyboard != nullptr) {
+		Keyboard->Clear();
+	}
+
+	_Changing = changing;
+}
+
+
+/// <summary>
+/// Offers a window message to the toolkits before the game sees it.
+/// The order follows docs/UI_DESIGN.md: ImGui's capture flags first, then a modal
+/// document, then whatever an element under the cursor claims. A modal document takes
+/// every mouse and key message, which is what IgnoreInput does around a legacy dialog.
+/// With none shown a mouse move is always delivered and never consumed, so the game keeps
+/// tracking the cursor underneath.
+/// </summary>
+/// <returns>bool; Was the message consumed? The window procedure returns without handling
+/// it when so, which is what keeps it out of the keyboard queue.</returns>
+bool UI_Handle_Window_Message(HWND window, UINT message, WPARAM wparam, LPARAM lparam)
+{
+	if (!_Initialized || _Context == nullptr || _Changing || window != MainWindow) {
+		return(false);
+	}
+
+	int const modifiers = Key_Modifiers();
+
+	switch (message) {
+		case WM_MOUSEMOVE: {
+			POINT const point = Message_Point(message, lparam);
+			UI_Dev_Mouse_Position((float)point.x, (float)point.y);
+			_Context->ProcessMouseMove((int)point.x, (int)point.y, modifiers);
+			return(_ModalDepth > 0);
+		}
+
+		case WM_LBUTTONDOWN:
+		case WM_LBUTTONDBLCLK:
+		case WM_RBUTTONDOWN:
+		case WM_RBUTTONDBLCLK:
+		case WM_MBUTTONDOWN:
+		case WM_MBUTTONDBLCLK: {
+			int const button = (message == WM_LBUTTONDOWN || message == WM_LBUTTONDBLCLK) ? 0
+				: ((message == WM_RBUTTONDOWN || message == WM_RBUTTONDBLCLK) ? 1 : 2);
+
+			POINT const point = Message_Point(message, lparam);
+			_Context->ProcessMouseMove((int)point.x, (int)point.y, modifiers);
+			UI_Dev_Mouse_Position((float)point.x, (float)point.y);
+			UI_Dev_Mouse_Button(button, true);
+
+			if (UI_Dev_Wants_Mouse()) {
+				return(true);
+			}
+
+			// A false return means the press reached an element, so the game must not see
+			// it. The press then owns its release wherever the cursor ends up.
+			bool const consumed = !_Context->ProcessMouseButtonDown(button, modifiers) || _ModalDepth > 0;
+			if (consumed) {
+				_CaptureButton = button;
+				SetCapture(MainWindow);
+			}
+			return(consumed);
+		}
+
+		case WM_LBUTTONUP:
+		case WM_RBUTTONUP:
+		case WM_MBUTTONUP: {
+			int const button = (message == WM_LBUTTONUP) ? 0 : ((message == WM_RBUTTONUP) ? 1 : 2);
+
+			POINT const point = Message_Point(message, lparam);
+			_Context->ProcessMouseMove((int)point.x, (int)point.y, modifiers);
+			UI_Dev_Mouse_Position((float)point.x, (float)point.y);
+			UI_Dev_Mouse_Button(button, false);
+
+			bool const owned = (_CaptureButton == button);
+			bool const consumed = !_Context->ProcessMouseButtonUp(button, modifiers);
+
+			if (owned) {
+				_CaptureButton = -1;
+				if (GetCapture() == MainWindow) {
+					ReleaseCapture();
+				}
+				return(true);
+			}
+
+			return(_ModalDepth > 0 || UI_Dev_Wants_Mouse() || consumed);
+		}
+
+		case WM_MOUSEWHEEL: {
+			POINT const point = Message_Point(message, lparam);
+			float const notches = (float)GET_WHEEL_DELTA_WPARAM(wparam) / (float)WHEEL_DELTA;
+
+			_Context->ProcessMouseMove((int)point.x, (int)point.y, modifiers);
+			UI_Dev_Mouse_Wheel(notches);
+
+			if (UI_Dev_Wants_Mouse()) {
+				return(true);
+			}
+
+			bool const consumed = !_Context->ProcessMouseWheel(-notches, modifiers);
+			return(_ModalDepth > 0 || consumed);
+		}
+
+		case WM_KEYDOWN:
+		case WM_SYSKEYDOWN: {
+#ifndef NDEBUG
+			if (Handle_Developer_Key(wparam)) {
+				return(true);
+			}
+#endif
+			if (UI_Dev_Wants_Keyboard()) {
+				return(true);
+			}
+
+			Rml::Input::KeyIdentifier const identifier = Key_Identifier(wparam);
+			if (identifier == Rml::Input::KI_UNKNOWN) {
+				return(_ModalDepth > 0);
+			}
+
+			bool const consumed = !_Context->ProcessKeyDown(identifier, modifiers);
+			return(_ModalDepth > 0 || consumed);
+		}
+
+		case WM_KEYUP:
+		case WM_SYSKEYUP: {
+			Rml::Input::KeyIdentifier const identifier = Key_Identifier(wparam);
+			if (identifier == Rml::Input::KI_UNKNOWN) {
+				return(_ModalDepth > 0);
+			}
+
+			bool const consumed = !_Context->ProcessKeyUp(identifier, modifiers);
+			return(_ModalDepth > 0 || UI_Dev_Wants_Keyboard() || consumed);
+		}
+
+		case WM_CHAR: {
+			if (UI_Dev_Wants_Keyboard()) {
+				return(true);
+			}
+
+			// Consuming the physical key never suppresses the text it generated, so this
+			// is decided on its own.
+			if (wparam < 32) {
+				return(_ModalDepth > 0);
+			}
+
+			bool const consumed = !_Context->ProcessTextInput((Rml::Character)wparam);
+			return(_ModalDepth > 0 || consumed);
+		}
+
+		default:
+			return(false);
+	}
+}
+
+
+//---------------------------------------------------------------------------------------
+// The RmlUi view base. It lives here rather than in a file of its own because the context
+// it attaches to is the shell's.
+//---------------------------------------------------------------------------------------
+
+// A host with no physical keyboard shows one only while something is asking for text. RmlUi
+// raises focus and blur on the element itself, so a document listens in the capture phase and
+// asks the host as the focus moves in and out of a text field.
+namespace {
+
+class TextFieldFocusListener final : public Rml::EventListener
+{
+	public:
+		void ProcessEvent(Rml::Event & event) override
+		{
+			Rml::Element * const element = event.GetTargetElement();
+
+			if (element == nullptr || element->GetTagName() != "input") {
+				return;
+			}
+			if (element->GetAttribute<Rml::String>("type", "text") != "text") {
+				return;
+			}
+
+			if (event.GetId() == Rml::EventId::Focus) {
+				Win_Text_Input_Begin();
+			} else {
+				Win_Text_Input_End();
+			}
+		}
+};
+
+TextFieldFocusListener _TextFieldFocus;
+
+}
+
+
+UIRmlViewClass::UIRmlViewClass(UIPresenterClass & presenter, char const * document) :
+	Presenter(presenter),
+	Document(document != nullptr ? document : ""),
+	ModelName(Document)
+{
+	Rml::String::size_type const dot = ModelName.rfind('.');
+	if (dot != Rml::String::npos) {
+		ModelName.erase(dot);
+	}
+}
+
+
+UIRmlViewClass::~UIRmlViewClass(void)
+{
+	Close();
+}
+
+
+/// <summary>
+/// Loads the document, binds its data model and shows it.
+/// Preparation completes before the view becomes interactive, so a failure here leaves
+/// nothing shown and the caller opens the legacy view instead.
+/// </summary>
+/// <param name="modal">Should the document take focus away from every other one?</param>
+/// <returns>bool; Is the view ready to be interacted with?</returns>
+bool UIRmlViewClass::Prepare(bool modal)
+{
+	if (_Context == nullptr || Element != nullptr) {
+		return(false);
+	}
+
+	Rml::DataModelConstructor constructor = _Context->CreateDataModel(ModelName);
+	if (!constructor) {
+		DebugString("[UI] The data model for %s could not be created.\n", Document.c_str());
+		return(false);
+	}
+
+	Bind(constructor);
+	Model = constructor.GetModelHandle();
+
+	Element = _Context->LoadDocument(Document);
+	if (Element == nullptr) {
+		_Context->RemoveDataModel(ModelName);
+		DebugString("[UI] The document %s could not be loaded.\n", Document.c_str());
+		return(false);
+	}
+
+	Element->AddEventListener(Rml::EventId::Focus, &_TextFieldFocus, true);
+	Element->AddEventListener(Rml::EventId::Blur, &_TextFieldFocus, true);
+
+	Element->Show(modal ? Rml::ModalFlag::Modal : Rml::ModalFlag::None);
+
+	Release_Pointer_To_Host();
+
+	if (modal) {
+		IsModal = true;
+		Enter_Modal_Scope();
+	}
+
+	Mark_Overlay_Dirty();
+	return(true);
+}
+
+
+/// <summary>
+/// Takes the document off the screen without releasing it.
+/// A screen this one opens draws where this one is, and the coexistence rule in
+/// docs/UI_DESIGN.md wants only one presentation over a region; the modal scope goes with
+/// it, so the screen underneath takes input while it is away.
+/// </summary>
+void UIRmlViewClass::Hide(void)
+{
+	if (Element == nullptr || !Element->IsVisible()) {
+		return;
+	}
+
+	Element->Hide();
+
+	Recapture_Pointer();
+
+	if (IsModal) {
+		Leave_Modal_Scope();
+	}
+
+	Mark_Overlay_Dirty();
+}
+
+
+/// <summary>
+/// Puts the document back on the screen with the scope it had.
+/// </summary>
+void UIRmlViewClass::Show(void)
+{
+	if (Element == nullptr || Element->IsVisible()) {
+		return;
+	}
+
+	Element->Show(IsModal ? Rml::ModalFlag::Modal : Rml::ModalFlag::None);
+
+	Release_Pointer_To_Host();
+
+	if (IsModal) {
+		Enter_Modal_Scope();
+	}
+
+	Mark_Overlay_Dirty();
+}
+
+
+void UIRmlViewClass::Close(void)
+{
+	if (_Context == nullptr || Element == nullptr) {
+		return;
+	}
+
+	// The order docs/UI_DESIGN.md sets out: mark the screen closing and discard its
+	// intents, then drop focus and capture, then release the document while the storage its
+	// data model reads still lives, and only then clear the keyboard queue.
+	Presenter.IsClosing = true;
+	Presenter.Discard();
+
+	bool const wasvisible = Element->IsVisible();
+
+	Element->Close();
+	Element = nullptr;
+
+	if (wasvisible) {
+		Recapture_Pointer();
+	}
+
+	_Context->RemoveDataModel(ModelName);
+	Model = Rml::DataModelHandle();
+
+	if (IsModal) {
+		IsModal = false;
+		Leave_Modal_Scope();
+	}
+
+	Mark_Overlay_Dirty();
+}
+
+
+bool UIRmlViewClass::Is_Visible(void) const
+{
+	return(Element != nullptr && Element->IsVisible());
+}
+
+
+/// <summary>
+/// Runs a screen to a result, the way OwnerDraw::Dialog_Message_Handler runs a dialog.
+/// The loop keeps the shape the legacy drivers have: it pumps messages, then steps the
+/// game where a network session needs stepping and calls back where it does not, and only
+/// then updates the toolkit and executes what the screen's events queued. An event handler
+/// never acts directly, so a nested screen starts from the queue one level up.
+/// </summary>
+/// <param name="presenter">The screen to run. It carries the result it produces.</param>
+/// <param name="view">The view bound to it, updated after each pass.</param>
+/// <returns>The screen's result. GameEnded carries what the legacy driver returns when
+/// the session ended underneath it.</returns>
+UIResult UI_Run_Modal(UIPresenterClass & presenter, UIRmlViewClass & view)
+{
+	UIResult result;
+	result.Outcome = UIResult::OUTCOME_CANCELLED;
+
+	if (!_Initialized || _Context == nullptr) {
+		result.Outcome = UIResult::OUTCOME_FAILED_TO_OPEN;
+		return(result);
+	}
+
+	// Main_Loop can reach a screen of its own, and the guard is the one
+	// OwnerDraw::Dialog_Message_Handler keeps for the same reason: the inner driver services
+	// the game with a callback rather than stepping it twice.
+	static bool inmainloop = false;
+
+	_RunningModal++;
+
+	while (!presenter.Result.has_value() && !presenter.Suspends()) {
+		Windows_Message_Handler();
+
+		if (Session.Type != GAME_NORMAL && Session.Type != GAME_SKIRMISH && !Session.NetOpen && !Session.Suspended) {
+			if (!inmainloop) {
+				inmainloop = true;
+				bool const ended = Main_Loop();
+				inmainloop = false;
+
+				if (ended) {
+					_RunningModal--;
+					result.Outcome = UIResult::OUTCOME_SESSION_ENDED;
+					result.GameEnded = true;
+					return(result);
+				}
+			}
+		} else {
+			Call_Back();
+		}
+
+		presenter.Service();
+
+		_Context->Update();
+		presenter.Drain();
+		view.Sync();
+		UI_Message_Box_Service();
+
+		Mark_Overlay_Dirty();
+		Video_Present_If_Dirty();
+
+		// The screen is finished until the display will take another frame, and spinning
+		// through it again in the meantime costs a whole processor for nothing.
+		Host_Sleep(Video_Milliseconds_Until_Present());
+	}
+
+	_RunningModal--;
+
+	// A screen that asked to be stepped aside has no result yet; its owner runs the screen
+	// it opened and calls back in.
+	if (!presenter.Result.has_value()) {
+		return(result);
+	}
+
+	return(presenter.Result.value());
 }

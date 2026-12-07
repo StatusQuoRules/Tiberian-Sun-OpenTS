@@ -54,13 +54,10 @@
 #include "version.h"
 #include "win.h"
 
-#include <commctrl.h>
-#include <crtdbg.h>
 #include <dbghelp.h>
 #include <tlhelp32.h>
 
 #include <atomic>
-#include <chrono>
 #include <cmath>
 #include <csignal>
 #include <cstdarg>
@@ -69,7 +66,6 @@
 #include <cstring>
 #include <eh.h>
 #include <exception>
-#include <thread>
 
 #define MS_VC_THREAD_NAME_EXCEPTION			0x406D1388
 #define MS_CPP_EXCEPTION					0xE06D7363
@@ -274,8 +270,6 @@ static ExceptionCodeType const ExceptionCodes[] = {
 static char TestMode[32];
 static bool TestSectionFault = false;
 static bool TestDumperFault = false;
-
-static bool Unattended = false;
 
 static bool Resolve_Symbol(DWORD_PTR address, char * name, unsigned name_size, DWORD_PTR * displacement);
 static bool Resolve_Line(DWORD_PTR address, char * file, unsigned file_size, unsigned * line);
@@ -1559,6 +1553,9 @@ static void Release_Display(void)
 {
 	ClipCursor(NULL);
 
+	while (ShowCursor(TRUE) < 0) {
+	}
+
 	if (!WindowedMode && MainWindow != NULL) {
 		// Asynchronous because the thread that owns the window is parked in the filter and
 		// will never answer a message. The dialog is topmost, so this only tidies up behind.
@@ -1572,10 +1569,6 @@ static void Release_Display(void)
 /// </summary>
 static void Show_Recursion_Notice(void)
 {
-	if (Unattended) {
-		return;
-	}
-
 	char message[MAX_PATH + 256];
 
 	if (ArtifactFolder[0] != '\0') {
@@ -1596,19 +1589,6 @@ static void Show_Recursion_Notice(void)
 /// </summary>
 [[noreturn]] static void Show_Exception_Dialog(void)
 {
-	if (Unattended) {
-		char message[MAX_PATH + 64];
-		snprintf(message, sizeof(message), "The game crashed. A report was saved to %s\r\n", ArtifactFolder);
-
-		DWORD written = 0;
-		HANDLE const error = GetStdHandle(STD_ERROR_HANDLE);
-		if (error != NULL && error != INVALID_HANDLE_VALUE) {
-			WriteFile(error, message, (DWORD)strlen(message), &written, NULL);
-		}
-
-		Terminate_Now();
-	}
-
 	Release_Display();
 
 	INT_PTR const result = DialogBoxParam(ProgramInstance, MAKEINTRESOURCE(IDD_EXCEPTION), NULL,
@@ -1681,7 +1661,7 @@ static void Save_Machine_State(EXCEPTION_POINTERS * e_info, DWORD self)
 	// The artifacts are safe, and the dumper owns the dialog and the exit from here.
 	for (;;) {
 		SuspendThread(GetCurrentThread());
-		std::this_thread::sleep_for(std::chrono::milliseconds(1000));
+		Sleep(1000);
 	}
 }
 
@@ -2079,22 +2059,6 @@ void Exception_Register_Log_File(char const * path)
 }
 
 
-void Exception_Set_Unattended(bool unattended)
-{
-	Unattended = unattended;
-
-	if (unattended) {
-		// An unattended failed assertion writes to stderr and aborts, and the abort is reported
-		// as a crash; nobody is there to answer the runtime library's dialog.
-		_set_error_mode(_OUT_TO_STDERR);
-		_CrtSetReportMode(_CRT_ASSERT, _CRTDBG_MODE_FILE | _CRTDBG_MODE_DEBUG);
-		_CrtSetReportFile(_CRT_ASSERT, _CRTDBG_FILE_STDERR);
-		_CrtSetReportMode(_CRT_ERROR, _CRTDBG_MODE_FILE | _CRTDBG_MODE_DEBUG);
-		_CrtSetReportFile(_CRT_ERROR, _CRTDBG_FILE_STDERR);
-	}
-}
-
-
 /// <summary>
 /// Records which test fault the launch options asked for.
 /// </summary>
@@ -2214,24 +2178,12 @@ void Exception_Run_Immediate_Test(void)
 }
 
 
-// SDL owns the window procedure, so the test hooks it to fault inside its dispatch.
-static LRESULT CALLBACK Test_Window_Procedure(HWND window, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR, DWORD_PTR)
-{
-	if (message == WM_EXCEPTION_TEST) {
-		Exception_Wndproc_Test_Fault();
-		return(0);
-	}
-	return(DefSubclassProc(window, message, wparam, lparam));
-}
-
-
 /// <summary>
 /// Raises the requested test fault, for the faults that need a window to happen inside.
 /// </summary>
 void Exception_Run_Post_Window_Test(void)
 {
 	if (stricmp(TestMode, "wndproc") == 0) {
-		SetWindowSubclass(MainWindow, Test_Window_Procedure, 1, 0);
 		PostMessage(MainWindow, WM_EXCEPTION_TEST, 0, 0);
 
 	} else if (stricmp(TestMode, "timer") == 0) {
@@ -2267,11 +2219,6 @@ bool Describe_Code_Address(void const *, char * buffer, unsigned size)
 	}
 
 	return(false);
-}
-
-
-void Exception_Set_Unattended(bool)
-{
 }
 
 

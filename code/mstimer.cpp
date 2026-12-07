@@ -11,37 +11,37 @@
 
 #include "mstimer.h"
 
+#include "hostclock.h"
 #include "win.h"
 
 
-// Windows 10 SDKs such as 10.0.19041 lack this Windows 11 flag.
-#ifndef PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION
-#define PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION 0x4
-#endif
-
-
-// One request for the life of the process gives every timer millisecond resolution. Without
-// the opt-out, Windows 11 drops it while the window is minimized and each sleep lasts about 16 ms.
-// SetProcessInformation is looked up at runtime because Windows 7 lacks it and would refuse to
-// load the game; Windows 7 also lacks the throttling it opts out of.
-static struct MillisecondResolutionClass
+/// <summary>
+/// Requests one millisecond timer resolution for as long as this object exists.
+/// The reading itself no longer needs it, since hostclock.h answers that from a clock of
+/// its own. The request is process wide, though, and every wait the game paces itself with
+/// is rounded up to whatever resolution is in force.
+/// </summary>
+MillisecondSystemTimerClass::MillisecondSystemTimerClass(void)
 {
-	MillisecondResolutionClass(void)
-	{
-		using SetProcessInformationType = BOOL (WINAPI *)(HANDLE, PROCESS_INFORMATION_CLASS, LPVOID, DWORD);
-		auto set_process_information = reinterpret_cast<SetProcessInformationType>(
-			GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessInformation"));
-		if (set_process_information != NULL) {
-			PROCESS_POWER_THROTTLING_STATE state = {};
-			state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
-			state.ControlMask = PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION;
-			state.StateMask = 0;
-			set_process_information(GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof(state));
-		}
-		timeBeginPeriod(1);
-	}
-	~MillisecondResolutionClass(void) { timeEndPeriod(1); }
-} MillisecondResolution;
+	// Windows only; no other host has a resolution to bid for.
+#ifdef _WIN32
+	timeBeginPeriod(1);
+#endif
+}
+
+
+/// <summary>
+/// Returns the system timer to its normal resolution.
+/// This routine undoes the resolution request made when the timer was created, so that
+/// the rest of the system is not left paying for the finer granularity.
+/// </summary>
+MillisecondSystemTimerClass::~MillisecondSystemTimerClass(void)
+{
+	// Windows only; no other host has a resolution to bid for.
+#ifdef _WIN32
+	timeEndPeriod(1);
+#endif
+}
 
 
 /// <summary>
@@ -49,10 +49,10 @@ static struct MillisecondResolutionClass
 /// This is the sampling routine that the timer templates call whenever they need to
 /// know how much time has passed.
 /// </summary>
-/// <returns>Returns with the number of milliseconds elapsed since Windows started.</returns>
+/// <returns>Returns with the host clock's millisecond reading.</returns>
 int MillisecondSystemTimerClass::operator () (void) const
 {
-	return(timeGetTime());
+	return(Host_Milliseconds());
 }
 
 
@@ -60,8 +60,8 @@ int MillisecondSystemTimerClass::operator () (void) const
 /// Converts the timer into its current millisecond reading.
 /// This routine lets the timer object be used wherever a plain time value is expected.
 /// </summary>
-/// <returns>Returns with the number of milliseconds elapsed since Windows started.</returns>
+/// <returns>Returns with the host clock's millisecond reading.</returns>
 MillisecondSystemTimerClass::operator int (void) const
 {
-	return(timeGetTime());
+	return(Host_Milliseconds());
 }

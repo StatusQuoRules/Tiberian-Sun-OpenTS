@@ -7,6 +7,6 @@ when_omitted:
   value: "no"
 ---
 
-Any overlay with `Crate=yes` is a crate. Infantry, walkers, hovercraft and driven vehicles collect it by entering its cell, and the collector receives a result. Infantry of a computer-controlled house never enter a crate's cell, and in a campaign that house's vehicles do not either. [Collecting a crate](/systems/crates/#collecting-a-crate) lists every exception.
+The flag alone decides what counts as a crate. Infantry, walkers, hovercraft and driven vehicles all collect the overlay by entering its cell, and the one that entered receives a result; a computer-controlled house's infantry refuse to enter such a cell at all, and its vehicles refuse in a campaign. Outside a campaign, an overlay carrying this flag is stripped out of a map's overlay layer as the map is read.
 
-In a campaign, the result depends on which overlay the crate is. The overlays named by [`CrateImg`](/keys/crateimg/) and [`WoodCrateImg`](/keys/woodcrateimg/) give their configured results, and any other overlay with `Crate=yes` gives money. Crates the game places by itself always use the `WoodCrateImg` overlay. [Choosing the result](/systems/crates/#choosing-the-result) covers what each overlay delivers.
+Being a crate does not by itself make an overlay one of the two the engine places or recognizes in a campaign result lookup. [`WoodCrateImg`](/keys/woodcrateimg/) and [`CrateImg`](/keys/crateimg/) name those separately, and [Choosing the result](/systems/crates/#choosing-the-result) covers what each of them delivers.

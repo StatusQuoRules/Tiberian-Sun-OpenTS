@@ -6,4 +6,6 @@ targets: []
 credit: [ZivDero]
 ---
 
-On a map smaller than the screen, the radar's white outline of the on-screen area used to extend past the radar picture and draw over the sidebar. The outline now stays inside the radar picture and is never larger than it.
+The white outline that marks the visible area on the radar now stays within the radar picture
+and covers at most all of it. On a map smaller than the screen it was sized past the radar and
+drew over the sidebar.

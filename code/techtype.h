@@ -18,8 +18,6 @@
 #include "objtype.h"
 #include "typelist.h"
 
-#include <optional>
-
 #include "category.hh"
 #include "mission.hh"
 #include "mph.hh"
@@ -197,11 +195,6 @@ class TechnoTypeClass : public ObjectTypeClass
 		PipScaleType PipScale;
 
 		/*
-		 * The number of pips in this type's row, if set. Unset, each pip scale has its own length.
-		 */
-		std::optional<int> MaxPips;
-
-		/*
 		 * These are the building types this object docks with for service, listed in order of
 		 * preference. An aircraft rearms at one, and a harvester unloads its tiberium at one.
 		 */
@@ -296,9 +289,6 @@ class TechnoTypeClass : public ObjectTypeClass
 		**	allowed).
 		*/
 		int Cost;
-
-		// Credits a sale refunds in place of the usual share of the price; a negative value keeps the usual refund.
-		int Soylent;
 
 		/*
 		 * This is the height above ground that an object of this type cruises at, expressed
@@ -501,12 +491,6 @@ class TechnoTypeClass : public ObjectTypeClass
 		 * type lacks the flag.
 		 */
 		bool IsImmuneToVeins;
-
-		/*
-		 * Whether an EM pulse leaves this type alone, if set. Unset, a structure or vehicle
-		 * follows IsCoreDefender and anything else is not immune.
-		 */
-		std::optional<bool> IsImmuneToEMP;
 
 		/*
 		 * If this object mends itself while it stands on tiberium, then this flag will be
@@ -745,18 +729,6 @@ class TechnoTypeClass : public ObjectTypeClass
 		int ZFudgeTunnel;
 		int ZFudgeBridge;
 
-		/*
-		 * Optional description for the sidebar tooltip.
-		 */
-		std::string Description;
-
-		/*
-		 * These are the sounds this type plays as it starts to cloak and to uncloak.
-		 * VOC_NONE plays the rules-wide CloakSound in either case.
-		 */
-		VocType CloakSound;
-		VocType UncloakSound;
-
 		//--------------------------------------------------------------------
 		TechnoTypeClass(char const * ininame, SpeedType speed);
 		virtual ~TechnoTypeClass() override;
@@ -766,7 +738,6 @@ class TechnoTypeClass : public ObjectTypeClass
 
 		virtual void Compute_CRC(CRCEngine & crc) const override;
 		bool Is_Two_Shooter(void) const;
-		virtual bool Is_Immune_To_EMP(void) const;
 		virtual bool Legal_Placement(Cell const & pos, HouseClass * house) const;
 		virtual int Raw_Cost(void) const;
 		int Max_Passengers(void) const {return(MaxPassengers);}

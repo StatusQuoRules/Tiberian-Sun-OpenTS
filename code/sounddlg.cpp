@@ -37,16 +37,32 @@
 #include "sounddlg.h"
 
 #include "dbgprint.h"
+#include "audio/audioengine.h"
 #include "globals.h"
 #include "goptions.h"
-#include "ui/screens/sound/uisound.h"
+#include "incdec.h"
+#include "init.h"
+#include "language/language.h"
+#include "theme.h"
+#include "ui/uisound.h"
+#include "winfix.h"
 
 
+/// <summary>
+/// Handles the sound and music options dialog.
+/// This routine brings up the sound controls and runs them until the player dismisses
+/// them. A cut down version of the screen is used when there is no game in progress, since
+/// the in game options do not apply there.
+/// </summary>
+/// <remarks>This routine will not return until the player closes the dialog.</remarks>
 void SoundControlsClass::Dialog(void)
 {
 	DebugString("SoundControls: GameSpeed = %d, ScrollRate = %d, Detail = %d\n", Options.GameSpeed, Options.ScrollRate, Options.DetailLevel);
 
-	UI_Sound_Dialog();
+	UISoundPresenterClass screen;
+	screen.Refresh();
+	UI_Sound_Screen(screen);
 
 	DebugString("SoundControls: GameSpeed = %d, ScrollRate = %d, Detail = %d\n", Options.GameSpeed, Options.ScrollRate, Options.DetailLevel);
 }
+

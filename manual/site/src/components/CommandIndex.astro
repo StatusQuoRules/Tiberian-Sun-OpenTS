@@ -1,12 +1,12 @@
 ---
 import { UI } from '../i18n/en.mjs';
-import type { CommandAudience, KeyCommandRecord } from '../lib/commands';
+import type { CommandAudience, CommandRecord } from '../lib/commands';
 import { commandRoute } from '../lib/commands';
 import { withBase } from '../lib/paths';
 
 interface Props {
-	records: KeyCommandRecord[];
-	/** Plural noun for the filter label and empty state ("commands", "controls"). */
+	records: CommandRecord[];
+	/** Plural noun for the filter label and empty state ("commands", "controls", "options"). */
 	noun?: string;
 	subjectHeader?: string;
 	audiences?: CommandAudience[];
@@ -24,9 +24,10 @@ const {
 const rows = [...records].sort((left, right) =>
 	left.title.localeCompare(right.title) || left.id.localeCompare(right.id));
 
-const invocation = (record: KeyCommandRecord) => {
+const invocation = (record: CommandRecord) => {
 	if (record.kind === 'registered') return record.forced_binding ?? 'KEYBOARD.INI';
-	return record.bindings.join(', ');
+	if (record.kind === 'fixed') return record.bindings.join(', ');
+	return record.syntax;
 };
 ---
 

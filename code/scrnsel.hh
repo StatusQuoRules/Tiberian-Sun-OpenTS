@@ -27,5 +27,8 @@ enum {
 	SEL_INTERNET_RETURN,			// retired; slot kept to keep the button order aligned
 	SEL_VIEW_CREDITS,
 	SEL_VERSION,
-	SEL_NONE,						// placeholder default value
+	SEL_MISSION_SELECT = 100,
+	SEL_ROAM_NOD,
+	SEL_ROAM_GDI,
+	SEL_NONE = 11,						// placeholder default value
 };

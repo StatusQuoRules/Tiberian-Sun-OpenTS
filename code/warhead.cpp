@@ -47,6 +47,7 @@
 #include "partsys.h"
 #include "psystype.h"
 #include "savestream.h"
+#include "session.h"
 #include "stimer.h"
 #include "sun.h"
 #include "swizzle.h"
@@ -191,7 +192,7 @@ bool WarheadTypeClass::Read_INI(CCINIClass const & ini)
 		char buffer[128];
 		if (ini.Get_String(Name(), "Verses", "100%%,100%%,100%%,100%%,100%%", buffer, sizeof(buffer))) {
 			char * aval = strtok(buffer, ",");
-			for (int armor = ARMOR_FIRST; armor < ARMOR_COUNT && aval != NULL; armor++) {
+			for (int armor = ARMOR_FIRST; armor < ARMOR_COUNT; armor++) {
 				double percent = _Parse_Percentage(aval);
 				Modifier[armor] = percent;
 				aval = strtok(NULL, ",");
@@ -199,6 +200,15 @@ bool WarheadTypeClass::Read_INI(CCINIClass const & ini)
 		}
 
 		IsOrganic = (Modifier[ARMOR_STEEL] == 0);
+
+		if (Session.Type != GAME_NORMAL && strcmp(Name(), "ARTYHE") == 0) {
+			ProneDamage = .3;
+			Modifier[ARMOR_NONE] = .4;
+			Modifier[ARMOR_WOOD] = .85;
+			Modifier[ARMOR_ALUMINUM] = .68;
+			Modifier[ARMOR_STEEL] = .35;
+			Modifier[ARMOR_CONCRETE] = .35;
+		}
 
 		return(true);
 	}

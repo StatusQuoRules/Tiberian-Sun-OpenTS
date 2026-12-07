@@ -44,11 +44,11 @@ const char *Waypoint_To_Name(WAYPOINT wp)
 
 	if (wp < num_chars) {
 
-		snprintf(_string, sizeof(_string), "%c", wp + 'A');
+		wsprintf(_string, "%c", wp + 'A');
 		return(_string);
 	}
 
-	snprintf(_string, sizeof(_string), "%c%c", (wp / num_chars) + ('A' - 1), (wp % num_chars) + 'A');
+	wsprintf(_string, "%c%c", (wp / num_chars) + ('A' - 1), (wp % num_chars) + 'A');
 	return(_string);
 }
 

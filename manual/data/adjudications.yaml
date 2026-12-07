@@ -69,10 +69,6 @@ Bright:
   "WeaponTypeClass::IsBright": {verdict: distinct}
   "WarheadTypeClass::IsBright": {verdict: distinct}
 
-CloakSound:
-  "RulesClass::CloakSound": {verdict: distinct}
-  "TechnoTypeClass::CloakSound": {verdict: distinct}
-
 Color:
   "BulletTypeClass::Color": {verdict: distinct}
   "HouseTypeClass::Scheme": {verdict: distinct}
@@ -245,10 +241,6 @@ Priority:
   "TeamTypeClass::RecruitPriority": {verdict: distinct}
   "VocClass::priority": {verdict: distinct}
 
-RequiredAddon:
-  "CampaignClass::RequiredAddon": {verdict: distinct}
-  "ThemeControl::RequiredAddon": {verdict: distinct}
-
 ROF:
   "HouseTypeClass::ROFBias": {verdict: distinct}
   "WeaponTypeClass::ROF": {verdict: distinct}
@@ -272,7 +264,7 @@ Scenario:
 Side:
   "HouseTypeClass::Side": {verdict: distinct}
   "SessionClass::House": {verdict: distinct}
-  "ThemeControl::side": {verdict: distinct}
+  "ThemeControl::Owner": {verdict: distinct}
 
 SmallVisceroid:
   "UnitTypeClass::IsSmallVisceroid": {verdict: distinct}
@@ -369,10 +361,6 @@ TurboBoost:
 Type:
   "SuperWeaponTypeClass::buffer": {verdict: distinct}
   "SessionClass::None": {verdict: distinct}
-
-Volume:
-  "VocClass::volume": {verdict: distinct}
-  "ThemeControl::volume": {verdict: distinct}
 
 Wall:
   "BuildingTypeClass::IsWall": {verdict: distinct}

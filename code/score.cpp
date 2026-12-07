@@ -42,6 +42,7 @@
  *   ScoreClass::Pulse_Bar_Graph -- Pulses the bargraph color.                                 *
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
+#include "hostclock.h"
 #include "always.h"
 
 #include "score.h"
@@ -51,12 +52,12 @@
 #include "_palette.h"
 #include "_surface.h"
 #include "_timer.h"
-#include "audio/audioengine.h"
 #include "conquer.h"
 #include "convert.h"
 #include "data.h"
 #include "dbgprint.h"
 #include "draw.h"
+#include "audio/audioengine.h"
 #include "dsurface.h"
 #include "goptions.h"
 #include "houstype.h"
@@ -69,14 +70,13 @@
 #include "scenario.h"
 #include "session.h"
 #include "shapeset.h"
+#include "video.h"
 #include "surface.h"
 #include "theme.h"
 #include "utf8.h"
 #include "winstub.h"
 
 #include <algorithm>
-#include <chrono>
-#include <thread>
 
 
 #define SIZEGBAR			140
@@ -898,6 +898,8 @@ void ScoreClass::Input_Name(char str[], int xpos, int ypos)
 	int key = 0;
 	int index = 0;
 
+	Win_Text_Input_Begin();
+
 	do {
 
 		Timing();
@@ -972,6 +974,8 @@ void ScoreClass::Input_Name(char str[], int xpos, int ypos)
 		Call_Back_Delay(1);
 
 	} while (key != KN_RETURN);
+
+	Win_Text_Input_End();
 }
 
 
@@ -1055,7 +1059,7 @@ void ScoreClass::Call_Back_Delay(int time)
 				cd.Start();
 			}
 
-			std::this_thread::yield();
+			Host_Sleep(Video_Milliseconds_Until_Present());
 
 		} while (cd > 0);
 
@@ -1116,7 +1120,7 @@ void ScoreClass::Timing(void)
 	}
 
 	while (!GameInFocus) {
-		std::this_thread::sleep_for(std::chrono::milliseconds(500));
+		Host_Sleep(500);
 		Windows_Message_Handler();
 	}
 

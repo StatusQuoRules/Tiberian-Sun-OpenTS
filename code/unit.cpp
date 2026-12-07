@@ -96,6 +96,7 @@
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
 #include "always.h"
+#include "chaos.h"
 
 #include "unit.h"
 
@@ -124,7 +125,6 @@
 #include "combat.h"
 #include "conquer.h"
 #include "draw.h"
-#include "drive.h"
 #include "fog.h"
 #include "house.h"
 #include "houstype.h"
@@ -214,7 +214,6 @@ UnitClass::UnitClass(UnitTypeClass const * type, HouseClass * house) :
 	VisceroidFacing(FACING_NONE),
 	DeathCounter(-1),
 	FollowingMe(NULL),
-	QueuedDock(NULL),
 	IsFollowing(false),
 	IsCompositingToEightBitSurface(false),
 	Charge(0)
@@ -916,6 +915,9 @@ void UnitClass::Firing_AI(void)
 /// </summary>
 void UnitClass::Visceroid_AI(void)
 {
+	V29ChaosClass::Visceroid_Logic(this);
+	if (!IsActive) return;
+
 	Cell cell = PositionCell;
 	int stage = Fetch_Stage();
 
@@ -1581,7 +1583,12 @@ ResultType UnitClass::Take_Damage(int & damage, int distance, WarheadTypeClass c
 					/*
 					**	Find nearby refinery and head to it?
 					*/
-					building = Find_Docking_Bay(Class->Dock, false);
+					for (int i = 0; i < Class->Dock.Count(); i++) {
+						building = Find_Docking_Bay(Class->Dock[i], false);
+						if (building != NULL) {
+							break;
+						}
+					}
 
 					/*
 					**	Since the refinery said it was ok to load, establish radio
@@ -1680,18 +1687,6 @@ bool UnitClass::Active_Click_With(ActionType action, Cell const & cell, bool is_
 }
 
 
-MissionType UnitClass::Idle_Guard_Mission(void) const
-{
-	if (!Is_Weapon_Equipped()) {
-		return(MISSION_GUARD);
-	}
-	if (House->IQ < Rule->IQGuardArea && !Has_Ability(ABILITY_GUARD_AREA) || Team != NULL) {
-		return(MISSION_GUARD);
-	}
-	return(MISSION_GUARD_AREA);
-}
-
-
 /***********************************************************************************************
  * UnitClass::Enter_Idle_Mode -- Unit enters idle mode state.                                  *
  *                                                                                             *
@@ -1732,28 +1727,30 @@ bool UnitClass::Enter_Idle_Mode(bool initial, bool resume_waypoint)
 	} else {
 
 		if (!Class->IsMobileEMP || Mission != MISSION_UNLOAD) {
-			if (Class->IsToHarvest || Class->IsToVeinHarvest) {
-				if (!In_Radio_Contact() && Mission != MISSION_HARVEST && MissionQueue != MISSION_HARVEST) {
-					if (initial || !House->Is_Human_Player() || Map[Get_Coord()].Land_Type() == (Class->IsToHarvest ? LAND_TIBERIUM : LAND_WEEDS)) {
-						order = MISSION_HARVEST;
-					} else {
-						order = Idle_Guard_Mission();
-					}
-					Assign_Target(NULL);
-					Assign_Destination(NULL);
-				} else {
-					return(res);
-				}
-			} else if (!Is_Weapon_Equipped()) {
-				if (IsALoaner && Class->Max_Passengers() > 0 && Cargo.Is_Something_Attached() && Team == NULL) {
-					order = MISSION_UNLOAD;
-				} else {
-					if (!IsDeploying && (CurrentMission != MISSION_UNLOAD || Class->DeploysInto == NULL) && CurrentMission != MISSION_GUARD_AREA) {
-						order = MISSION_GUARD;
+			if (!Is_Weapon_Equipped()) {
+				if (Class->IsToHarvest || Class->IsToVeinHarvest) {
+					if (!In_Radio_Contact() && Mission != MISSION_HARVEST && MissionQueue != MISSION_HARVEST) {
+						if (initial || !House->Is_Human_Player() || Map[Get_Coord()].Land_Type() == (Class->IsToHarvest ? LAND_TIBERIUM : LAND_WEEDS)) {
+							order = MISSION_HARVEST;
+						} else {
+							order = MISSION_GUARD;
+						}
 						Assign_Target(NULL);
 						Assign_Destination(NULL);
 					} else {
 						return(res);
+					}
+				} else {
+					if (IsALoaner && Class->Max_Passengers() > 0 && Cargo.Is_Something_Attached() && Team == NULL) {
+						order = MISSION_UNLOAD;
+					} else {
+						if (!IsDeploying && (CurrentMission != MISSION_UNLOAD || Class->DeploysInto == NULL) && CurrentMission != MISSION_GUARD_AREA) {
+							order = MISSION_GUARD;
+							Assign_Target(NULL);
+							Assign_Destination(NULL);
+						} else {
+							return(res);
+						}
 					}
 				}
 			} else {
@@ -1762,7 +1759,11 @@ bool UnitClass::Enter_Idle_Mode(bool initial, bool resume_waypoint)
 					return(res);
 				}
 
-				order = Idle_Guard_Mission();
+				if (House->IQ < Rule->IQGuardArea && !Has_Ability(ABILITY_GUARD_AREA) || Team != NULL) {
+					order = MISSION_GUARD;
+				} else {
+					order = MISSION_GUARD_AREA;
+				}
 			}
 		} else {
 			return(res);
@@ -1906,7 +1907,7 @@ bool UnitClass::Try_To_Deploy(void)
 				cell = Adjacent_Cell(ncell, FACING_NW);
 			}
 			if (!Class->DeploysInto->Legal_Placement(cell, NULL)) {
-				if (House->Is_Player_Commanded()) {
+				if (House->Is_Player_Control()) {
 					Speak(VOX_DEPLOY);
 				}
 				if (!House->Is_Human_Player()) {
@@ -1966,7 +1967,7 @@ bool UnitClass::Try_To_Deploy(void)
 
 					building->ActLike = ActLike;
 					building->Group = Group;
-					building->Veterancy.Set_Experience(Veterancy.Get_Experience(), false);
+					building->Veterancy = Veterancy;
 					building->LimpetType = LimpetType;
 					building->LimpetSpeedFactor = LimpetSpeedFactor;
 
@@ -2209,9 +2210,6 @@ void UnitClass::Per_Cell_Process(PCPType why)
 							if (techno != NULL) {
 								Transmit_Message(RADIO_DOCKING, techno);
 							}
-						} else if (Class->IsToHarvest || Class->IsToVeinHarvest) {
-							// Only a weapons factory or a repair bay answers RADIO_RUN_AWAY.
-							Assign_Mission(MISSION_HARVEST);
 						} else {
 							BuildingClass * building = dynamic_cast<BuildingClass *>(contact);
 							if (!House->Is_Human_Player() && building != NULL && building->Class->IsWeaponsFactory) {
@@ -2339,18 +2337,12 @@ void UnitClass::Per_Cell_Process(PCPType why)
 		CellClass * cellptr = &Map[(Coord const &)PositionCoord];
 		LandType land = cellptr->Land_Type();
 		if (!Locomotion->Is_Moving() && Can_Enter_Cell(cellptr) == MOVE_NO && (!IsOnBridge || !cellptr->IsUnderBridge) && !IsSinking) {
-
-			// A vehicle blocked by a structure, such as a service depot it lost contact with, is sent off the cell instead.
-			if (cellptr->Cell_Building() != NULL) {
-				Scatter(COORD_NONE, true, true);
-			} else {
-				new AnimClass(Combat_Anim(Strength, Rule->C4Warhead, land, PositionCoord), PositionCoord, 0, 1, ShapeFlags_Type(SHAPE_CENTER|SHAPE_WIN_REL|SHAPE_ZGRAD), Get_Explosion_Z(PositionCoord));
-				int damage = Strength;
-				Combat_Lighting(Center_Coord(), damage, Rule->C4Warhead, false);
-				Take_Damage(damage, 0, Rule->C4Warhead, NULL, true);
-				BEnd(BENCH_PCP);
-				return;
-			}
+			new AnimClass(Combat_Anim(Strength, Rule->C4Warhead, land, PositionCoord), PositionCoord, 0, 1, ShapeFlags_Type(SHAPE_CENTER|SHAPE_WIN_REL|SHAPE_ZGRAD), Get_Explosion_Z(PositionCoord));
+			int damage = Strength;
+			Combat_Lighting(Center_Coord(), damage, Rule->C4Warhead, false);
+			Take_Damage(damage, 0, Rule->C4Warhead, NULL, true);
+			BEnd(BENCH_PCP);
+			return;
 		}
 	}
 
@@ -3376,40 +3368,6 @@ int UnitClass::Do_MISSION_UNLOAD(void)
 }
 
 
-/// <summary>
-/// The leptons this harvester could drive in the time it would wait at the dock: the load being
-/// unloaded plus every load queued there by harvesters naming it in QueuedDock.
-/// </summary>
-int UnitClass::Queue_Wait_Distance(BuildingClass * dock) const
-{
-	int const perunit = int(Rule->HarvesterDumpRate * TICKS_PER_MINUTE);
-	int frames = 0;
-
-	TechnoClass * holder = dock->Contact_With_Whom();
-	if (holder != NULL && holder->RTTI == RTTI_UNIT) {
-		UnitClass * incumbent = (UnitClass *)holder;
-		frames = incumbent->Storage.Get_Total_Amount() * perunit;
-		if (incumbent->IsDumping) {
-			frames -= incumbent->Fetch_Stage();
-		} else {
-			frames += DriveLocomotionClass::Travel_Frames(incumbent->Class->MaxSpeed, incumbent->Distance(dock));
-		}
-	}
-
-	for (int index = 0; index < Units.Count(); index++) {
-		UnitClass * waiter = Units[index];
-		if (waiter != this && waiter->QueuedDock == dock && waiter->Mission == MISSION_HARVEST) {
-			frames += waiter->Storage.Get_Total_Amount() * perunit;
-		}
-	}
-
-	if (frames <= 0) {
-		return(0);
-	}
-	return(DriveLocomotionClass::Travel_Leptons(Class->MaxSpeed, frames));
-}
-
-
 /***********************************************************************************************
  * UnitClass::Mission_Harvest -- Handles the harvesting process used by harvesters.            *
  *                                                                                             *
@@ -3445,11 +3403,6 @@ int UnitClass::Do_MISSION_HARVEST(void)
 	**	allows combat units to act "brain dead".
 	*/
 	if (!Class->IsToHarvest && !Class->IsToVeinHarvest) return(TICKS_PER_SECOND*30);
-
-	// A harvester holds a place in line only while it is still looking for one.
-	if (Status != FINDHOME) {
-		QueuedDock = NULL;
-	}
 
 	if (Class->Dock.Count() == 0 && !House->Is_Human_Player()) {
 		Assign_Mission(MISSION_GUARD);
@@ -3597,23 +3550,14 @@ int UnitClass::Do_MISSION_HARVEST(void)
 				/*
 				**	Find nearby refinery and head to it?
 				*/
-				int freedist = 0;
-				int anydist = 0;
-				BuildingClass * freebay = Find_Docking_Bay(Class->Dock, false, false, &freedist);
+				BuildingClass * nearest = NULL;
 
-				// Under ScenarioInit a busy refinery does not refuse, so this sweep sees every bay.
-				ScenarioInit++;
-				BuildingClass * anybay = Find_Docking_Bay(Class->Dock, false, false, &anydist);
-				ScenarioInit--;
-
-				BuildingClass * nearest = freebay;
-				if (freebay != NULL && anybay != NULL && freebay != anybay &&
-					freedist > anydist + Queue_Wait_Distance(anybay)) {
-
-					nearest = NULL;
+				for (i = 0; i < Class->Dock.Count(); i++) {
+					nearest = Find_Docking_Bay(Class->Dock[i], false);
+					if (nearest != NULL) {
+						break;
+					}
 				}
-
-				QueuedDock = NULL;
 
 				/*
 				**	Since the refinery said it was ok to load, establish radio
@@ -3624,17 +3568,25 @@ int UnitClass::Do_MISSION_HARVEST(void)
 ///					if (nearest->House == PlayerPtr && (PlayerPtr->Capacity - PlayerPtr->Tiberium) < 300 && PlayerPtr->Capacity > 500 && (PlayerPtr->ActiveBScan & (STRUCTF_REFINERY | STRUCTF_CONST))) {
 ///						Speak(VOX_NEED_MO_CAPACITY);
 ///					}
-				} else if (anybay != NULL) {
-
-					// Nothing is reserved, so the choice is made again on arrival.
-					QueuedDock = anybay;
-					if (Distance_To(anybay) > 3 * CELL_LEPTON) {
-						Cell cell = Cell(anybay->Get_Coord());
-						Cell nearby = Map.Nearby_Location(cell, SPEED_WHEEL, Map.Get_Cell_Zone(cell, Class->MZone), Class->MZone, false, Point2D(1, 1), false, true, false, false);
-						if (nearby != CELL_NONE) {
-							Assign_Destination(&Map[nearby]);
-						} else {
-							Assign_Destination(NULL);
+				} else {
+					ScenarioInit++;
+					nearest = NULL;
+					for (i = 0; i < Class->Dock.Count(); i++) {
+						nearest = Find_Docking_Bay(Class->Dock[i], false);
+						if (nearest != NULL) {
+							break;
+						}
+					}
+					ScenarioInit--;
+					if (nearest != NULL) {
+						if (Distance_To(nearest) > 3 * CELL_LEPTON) {
+							Cell cell = Cell(nearest->Get_Coord());
+							Cell nearby = Map.Nearby_Location(Cell(nearest->Get_Coord()), SPEED_WHEEL, Map.Get_Cell_Zone(cell, Class->MZone), Class->MZone, false, Point2D(1, 1), false, true, false, false);
+							if (nearby != CELL_NONE) {
+								Assign_Destination(&Map[nearby]);
+							} else {
+								Assign_Destination(NULL);
+							}
 						}
 					}
 				}
@@ -4276,7 +4228,7 @@ ActionType UnitClass::What_Action(ObjectClass const * object, bool disallow_forc
 	/*
 	**	Special return to friendly refinery action.
 	*/
-	if (House->Is_Player_Commanded() && techno != NULL && techno->House->Is_Ally(this) && House->Is_Ally(techno->House)) {
+	if (House->Is_Player_Control() && techno != NULL && techno->House->Is_Ally(this) && House->Is_Ally(techno->House)) {
 		if (object->RTTI == RTTI_BUILDING && ((UnitClass *)this)->Transmit_Message(RADIO_CAN_LOAD, (TechnoClass*)object) == RADIO_ROGER) {
 			action = ACTION_ENTER;
 		}
@@ -4285,7 +4237,7 @@ ActionType UnitClass::What_Action(ObjectClass const * object, bool disallow_forc
 	/*
 	**	Special return to friendly repair factory action.
 	*/
-	if (House->Is_Player_Commanded() && action == ACTION_SELECT && object->RTTI == RTTI_BUILDING) {
+	if (House->Is_Player_Control() && action == ACTION_SELECT && object->RTTI == RTTI_BUILDING) {
 		BuildingClass * building = (BuildingClass *)object;
 		if (building != NULL && building->House->Is_Ally(this) && House->Is_Ally(building->House)) {
 			if (building->Class->IsCanUnitRepair && ((UnitClass *)this)->Transmit_Message(RADIO_CAN_LOAD, building) == RADIO_ROGER && !building->In_Radio_Contact() && !building->Cargo.Is_Something_Attached()) {
@@ -4294,10 +4246,7 @@ ActionType UnitClass::What_Action(ObjectClass const * object, bool disallow_forc
 		}
 	}
 
-	// A repairing vehicle that can deploy keeps its deploy verdict over itself.
-	bool deploying = object == this && (action == ACTION_SELF || action == ACTION_NO_DEPLOY);
-
-	if (Combat_Damage() < 0 && House->Is_Player_Commanded()) {
+	if (Combat_Damage() < 0 && House->Is_Player_Control()) {
 		if (House->Is_Ally(object)) {
 			if (Can_Heal(object) && object != this && object->Not_Underground()) {
 				if ( object->RTTI != RTTI_AIRCRAFT || Map[object->Center_Coord()].Cell_Building() == NULL) {
@@ -4305,7 +4254,7 @@ ActionType UnitClass::What_Action(ObjectClass const * object, bool disallow_forc
 						action = object->RTTI == RTTI_INFANTRY ? ACTION_HEAL : ACTION_GREPAIR;
 					}
 				}
-			} else if ( object->RTTI != RTTI_BUILDING && !deploying ) {
+			} else if ( object->RTTI != RTTI_BUILDING ) {
 				action = ACTION_SELECT;
 			}
 		} else {
@@ -4332,7 +4281,7 @@ ActionType UnitClass::What_Action(ObjectClass const * object, bool disallow_forc
 	**	If it doesn't know what to do with the object, then just
 	**	say it can't move there.
 	*/
-	if (action == ACTION_NONE && House->Is_Player_Commanded()) {
+	if (action == ACTION_NONE && House->Is_Player_Control()) {
 		action = ACTION_NOMOVE;
 	}
 
@@ -4364,7 +4313,7 @@ ActionType UnitClass::What_Action(ObjectClass const * object, bool disallow_forc
  *=============================================================================================*/
 ActionType UnitClass::What_Action(Cell const & cell, bool check_fog, bool disallow_force) const
 {
-	if (!House->Is_Player_Commanded()) {
+	if (!House->Is_Player_Control()) {
 		return(ACTION_NONE);
 	}
 
@@ -4372,7 +4321,7 @@ ActionType UnitClass::What_Action(Cell const & cell, bool check_fog, bool disall
 
 	ActionType action = BASECLASS::What_Action(cell, check_fog, disallow_force);
 
-	if (Combat_Damage() < 0 && House->Is_Player_Commanded() && action == ACTION_ATTACK) {
+	if (Combat_Damage() < 0 && House->Is_Player_Control() && action == ACTION_ATTACK) {
 		action = ACTION_ATTACK_SUPPORT;
 	}
 
@@ -5905,7 +5854,7 @@ void UnitClass::Scatter(Coord const & threat, bool forced, bool nokidding)
 
 			CellClass *cellptr = &Map[destcell];
 
-			int z = cellptr->Height + (Is_Moving_Onto_Bridge() ? BRIDGE_CELL_HEIGHT : 0);
+			int z = cellptr->Height + Is_Moving_Onto_Bridge() ? BRIDGE_CELL_HEIGHT : 0;
 			Coord destcoord = Destination_Coord();
 			destcoord.Z = z * LEVEL_LEPTON_H;
 
@@ -6112,7 +6061,6 @@ void UnitClass::Serialize(SaveStreamClass & stream)
 	stream.Serialize(Reload);
 	stream.Serialize(Class);
 	stream.Serialize(FollowingMe);
-	stream.Serialize(QueuedDock);
 	stream.Serialize(Flagged);
 	stream.Serialize(IsFollowing);
 	stream.Serialize(IsDumping);
@@ -6152,9 +6100,6 @@ void UnitClass::Compute_CRC(CRCEngine & crc) const
 	if (FollowingMe != NULL) {
 		crc(FollowingMe->Fetch_ID());
 	}
-	if (QueuedDock != NULL) {
-		crc(QueuedDock->Fetch_ID());
-	}
 	crc(Flagged);
 	crc(IsFollowing);
 	crc(IsDumping);
@@ -6175,9 +6120,6 @@ void UnitClass::Detach(AbstractClass const * target, bool all)
 	BASECLASS::Detach(target, all);
 	if (FollowingMe == target) {
 		FollowingMe = NULL;
-	}
-	if (QueuedDock == target) {
-		QueuedDock = NULL;
 	}
 	if (Class == target) {
 		Class = NULL;
@@ -6263,7 +6205,7 @@ double UnitClass::Weed_Load(void) const
 int UnitClass::Get_Max_Speed(void) const
 {
 	int speed = BASECLASS::Get_Max_Speed();
-	if (LimpetType.Any()) {
+	if (LimpetType) {
 		speed = (int)(speed * LimpetSpeedFactor);
 	}
 	return(speed);
@@ -6692,7 +6634,7 @@ void UnitClass::Explode(void)
 		**	Very strong units that have an explosion will also rock the
 		**	screen when they are destroyed.
 		*/
-		if (Rule->ShakeScreen / 2 > 0 && Class->MaxStrength > Rule->ShakeScreen) {
+		if (Class->MaxStrength > Rule->ShakeScreen) {
 			int shakes = Class->MaxStrength / (Rule->ShakeScreen / 2) + 3;
 			shakes = std::min(shakes, 6);
 			Shake_The_Screen(shakes);

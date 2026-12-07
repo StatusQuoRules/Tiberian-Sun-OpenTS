@@ -19,8 +19,8 @@
 
 #include "ccfile.h"
 
-#include <vqaplay.h>
 #include <windows.h>
+#include <vqaplay.h>
 
 //==========================================================================
 // PUBLIC FUNCTIONS
@@ -167,4 +167,4 @@ class VQAClass
 
 }; /* VQAClass */
 
-void VQA_Message_Handler(void);
+bool VQA_Message_Handler(void);

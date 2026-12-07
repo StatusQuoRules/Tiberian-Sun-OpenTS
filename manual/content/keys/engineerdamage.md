@@ -1,11 +1,13 @@
 ---
 key: EngineerDamage
-summary: Parsed engineer damage figure that the engine never uses.
+summary: A figure the rules parser stores for engineer damage that no gameplay path consults.
 see_also: ["system:capture", "EngineerCaptureLevel"]
-no_effect: true
 when_omitted:
   kind: value
   value: "0"
 ---
 
-Outside a campaign game with the multiplayer engineer option on, the damage an engineer deals follows [`ConditionRed`](/keys/conditionred/) and uses [`C4Warhead`](/keys/c4warhead/), as [Damaging it instead](/systems/capture/#damaging-it-instead) explains.
+The value survives a save, but writing it changes nothing a player can see.
+[`EngineerCaptureLevel`](/keys/engineercapturelevel/) does decide one thing: the cursor an
+engineer shows over a damaged structure. What an engineer does on arrival is settled from the
+flags at the structure rather than from either figure.

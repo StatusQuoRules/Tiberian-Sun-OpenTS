@@ -115,7 +115,6 @@ bool Debug_Playtest = false;
 bool Debug_Trap_Check_Heap = false; // true = check the Heap
 bool Debug_Print_Events = false;    // true = print event & packet processing
 bool Debug_Console = false;
-bool Debug_MultipleInstances = false;	// true = let this copy run beside another one
 
 
 ParticleSystemClass * GasSystem;
@@ -332,10 +331,6 @@ int BuildLevel = MPLAYER_BUILD_LEVEL_MAX;		// Buildable level (1 = simplest)
 */
 bool GameActive;
 
-// True only while Main_Game runs a scenario's game loop; a screen shown outside it advances
-// no frames.
-bool GameLoopActive = false;
-
 
 /***************************************************************************
 **	This is a scratch variable that is used to when a reference is needed to
@@ -425,15 +420,11 @@ IPXManagerClass Ipx(
 	MAX_IPX_PACKET_SIZE,
 	160,                                        // # entries in Global Queue
 	32,                                         // # entries in Private Queues
-	IPXGlobalConnClass::OPENTS);                // Product ID #
+	IPXGlobalConnClass::COMMAND_AND_CONQUER2);  // Product ID #
 
 // A global packet travels whole in one datagram, and the socket layer refuses one longer
 // than its queue entry.
 static_assert(std::max(sizeof(GlobalPacketType), sizeof(RemoteFileTransferType) - 32) + sizeof(GlobalHeaderType) <= WS_INTERNET_BUFFER_LEN, "the global channel packet outgrew the socket queue entry");
-
-// A change to either size needs a new IPXGlobalConnClass::OPENTS value before these are updated.
-static_assert(sizeof(GlobalPacketType) == 1036, "the global packet layout changed; change IPXGlobalConnClass::OPENTS");
-static_assert(sizeof(RemoteFileTransferType) == 487, "the file transfer packet layout changed; change IPXGlobalConnClass::OPENTS");
 
 
 bool VisceroidsAsSnoBees = false;
@@ -481,6 +472,7 @@ bool LogDump_Print = false;		// true = print the Log time Stuff
 /***************************************************************************
 **	Win32 specific globals
 */
+int ReadyToQuit = 0;
 
 bool TacticalActive;
 

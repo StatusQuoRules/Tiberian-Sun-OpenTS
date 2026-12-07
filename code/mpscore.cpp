@@ -350,6 +350,7 @@ void MultiScore::Tally_Score(void)
 	HouseClass * hptr;
 	HouseClass * hptr2;
 	int score_index;
+	int i;
 
 	Session.NumScores = 0;
 
@@ -383,19 +384,13 @@ void MultiScore::Tally_Score(void)
 		/*
 		**	Just add this player to the end of the array, if there's room
 		*/
-		// A full game on a map that makes an extra house a player has more scoring houses than rows; the later houses are left off.
-		if (Session.NumScores >= MAX_MULTI_NAMES) {
-			DebugString("MultiScore: No score row left for house %d.\n", (int)house);
-			continue;
-		}
-
 		score_index = Session.NumScores++;
 
 		/*
 		**	Initialize this new score entry
 		*/
 		Session.Score[score_index].Wins = 0;
-		strncpy(Session.Score[score_index].Name, Session.Shown_Name(hptr).c_str(), MPLAYER_NAME_MAX);
+		strncpy(Session.Score[score_index].Name, hptr->IniName, MPLAYER_NAME_MAX);
 		Session.Score[score_index].Name[MPLAYER_NAME_MAX - 1] = '\0';
 
 		/*
@@ -445,9 +440,15 @@ void MultiScore::Tally_Score(void)
 		/*
 		**	Tally up all kills for this player
 		*/
-		int const kills = hptr->Total_Kills();
+		int kills = 0;
 		int losses = 0;
 
+		for (i = 0; i < ARRAY_SIZE(hptr->UnitsKilled); i++) {
+			kills += hptr->UnitsKilled[i];
+		}
+		for (i = 0; i < ARRAY_SIZE(hptr->BuildingsKilled); i++) {
+			kills += hptr->BuildingsKilled[i];
+		}
 		Session.Score[score_index].Kills[0] = kills;
 
 		losses += hptr->UnitsLost;

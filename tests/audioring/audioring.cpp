@@ -14,12 +14,25 @@
 
 #include "audio/audioring.h"
 
-#include "doctest/doctest.h"
-
+#include <cstdio>
 #include <thread>
 #include <vector>
 
 namespace {
+
+int Failures = 0;
+int Checked = 0;
+
+
+void Check(bool condition, char const * what)
+{
+	Checked++;
+	if (!condition) {
+		Failures++;
+		std::printf("FAIL: %s\n", what);
+	}
+}
+
 
 struct Item {
 	uint32_t Sequence;
@@ -27,85 +40,56 @@ struct Item {
 };
 
 
-int16_t Frames[2 * 128];
-
-
-// A ring of 128 stereo frames, with Frames holding the values 0 to 255 to write into it.
-struct PcmFixture
-{
-	PcmRingClass ring;
-
-	PcmFixture(void)
-	{
-		for (int i = 0; i < 2 * 128; i++) {
-			Frames[i] = (int16_t)i;
-		}
-		REQUIRE(ring.Init(100, 2));
-	}
-};
-
-}
-
-
-TEST_CASE("a command ring holds its capacity, in order")
+void Test_Command_Ring_Basics(void)
 {
 	SpscRingClass<Item, 8> ring;
-	CHECK(ring.Is_Empty());
-	CHECK(ring.Capacity() == 8u);
+
+	Check(ring.Is_Empty(), "new ring is empty");
+	Check(ring.Capacity() == 8, "capacity reports N");
 
 	for (uint32_t i = 0; i < 8; i++) {
-		INFO("item ", i);
-		CHECK(ring.Push(Item{i, i * 3}));
+		Check(ring.Push(Item{i, i * 3}), "push fits until capacity");
 	}
-	CHECK_MESSAGE(!ring.Push(Item{99, 99}), "a push fails when the ring is full");
-	CHECK(ring.Count() == 8u);
+	Check(!ring.Push(Item{99, 99}), "push fails when full");
+	Check(ring.Count() == 8, "count at capacity");
 
 	Item item;
 	for (uint32_t i = 0; i < 8; i++) {
-		INFO("item ", i);
-		REQUIRE(ring.Pop(item));
-		CHECK(item.Sequence == i);
-		CHECK(item.Payload == i * 3);
+		Check(ring.Pop(item), "pop until empty");
+		Check(item.Sequence == i && item.Payload == i * 3, "pop returns items in order");
 	}
-	CHECK_MESSAGE(!ring.Pop(item), "a pop fails when the ring is empty");
-}
+	Check(!ring.Pop(item), "pop fails when empty");
 
-
-TEST_CASE("a command ring keeps its order across the wrap point")
-{
-	SpscRingClass<Item, 8> ring;
-	Item item;
+	// Push and pop across the wrap point many times.
 	uint32_t next = 100;
 	uint32_t expect = 100;
 	for (int round = 0; round < 50; round++) {
-		INFO("round ", round);
 		for (int i = 0; i < 5; i++) {
-			CHECK(ring.Push(Item{next, 0}));
+			Check(ring.Push(Item{next, 0}), "push after wrap");
 			next++;
 		}
 		for (int i = 0; i < 5; i++) {
-			REQUIRE(ring.Pop(item));
-			CHECK(item.Sequence == expect);
+			Check(ring.Pop(item) && item.Sequence == expect, "pop after wrap keeps order");
 			expect++;
 		}
 	}
 }
 
 
-TEST_CASE("a command ring shared by two threads delivers every item whole and in order")
+void Test_Command_Ring_Threads(void)
 {
 	SpscRingClass<Item, 64> ring;
 	uint32_t const TOTAL = 200000;
-	uint32_t misordered = 0;
-	uint32_t torn = 0;
+	bool ordered = true;
+	bool consistent = true;
 
 	std::thread consumer([&]() {
 		uint32_t expect = 0;
 		Item item;
 		while (expect < TOTAL) {
 			if (ring.Pop(item)) {
-				if (item.Sequence != expect) misordered++;
-				if (item.Payload != item.Sequence * 7u + 1u) torn++;
+				if (item.Sequence != expect) ordered = false;
+				if (item.Payload != item.Sequence * 7u + 1u) consistent = false;
 				expect++;
 			}
 		}
@@ -118,94 +102,67 @@ TEST_CASE("a command ring shared by two threads delivers every item whole and in
 	}
 	consumer.join();
 
-	CHECK(misordered == 0u);
-	CHECK(torn == 0u);
+	Check(ordered, "threaded sequence stays in order");
+	Check(consistent, "threaded payloads are read whole");
 }
 
 
-TEST_CASE("a PCM ring refuses zero frames and rounds its capacity up to a power of two")
+void Test_Pcm_Ring_Basics(void)
 {
 	PcmRingClass ring;
-	CHECK_FALSE(ring.Init(0, 2));
-	REQUIRE(ring.Init(100, 2));
-	CHECK(ring.Capacity() == 128u);
-	CHECK(ring.Channels() == 2u);
-	CHECK(ring.Available_Read() == 0u);
-	CHECK(ring.Available_Write() == 128u);
-}
 
+	Check(!ring.Init(0, 2), "init refuses zero frames");
+	Check(ring.Init(100, 2), "init succeeds");
+	Check(ring.Capacity() == 128, "capacity rounds up to a power of two");
+	Check(ring.Channels() == 2, "channels stored");
+	Check(ring.Available_Read() == 0 && ring.Available_Write() == 128, "new ring is empty");
 
-TEST_CASE_FIXTURE(PcmFixture, "a PCM write clamps to the room left and counts the frames pushed")
-{
-	CHECK(ring.Write(Frames, 100) == 100u);
-	CHECK(ring.Available_Read() == 100u);
-	CHECK(ring.Available_Write() == 28u);
-	CHECK(ring.Write(Frames, 50) == 28u);
-	CHECK(ring.Frames_Pushed() == 128u);
-}
-
-
-TEST_CASE_FIXTURE(PcmFixture, "a PCM read returns the earliest frames and clamps to what is available")
-{
-	ring.Write(Frames, 100);
-	ring.Write(Frames, 50);
-
-	int16_t out[2 * 128];
-	CHECK_MESSAGE(ring.Read(out, 60) == 60u, "a partial read");
-	CHECK(out[0] == 0);
-	CHECK(out[119] == 119);
-	CHECK(ring.Frames_Consumed() == 60u);
-
-	CHECK(ring.Read(out, 200) == 68u);
-	CHECK_MESSAGE(out[0] == 120, "the read continues where it left off");
-	CHECK(ring.Available_Read() == 0u);
-	CHECK_MESSAGE(ring.Read(out, 10) == 0u, "a read on an empty ring returns zero");
-}
-
-
-// After 128 frames in and out, the write cursor is at 128, so the next write starts at slot 0.
-TEST_CASE_FIXTURE(PcmFixture, "PCM data survives the wrap point")
-{
-	int16_t out[2 * 128];
-	ring.Write(Frames, 128);
-	ring.Read(out, 128);
-
-	CHECK(ring.Write(Frames, 96) == 96u);
-	CHECK(ring.Read(out, 96) == 96u);
-	for (int i = 0; i < 2 * 96; i++) {
-		INFO("sample ", i);
-		CHECK(out[i] == Frames[i]);
+	int16_t frames[2 * 128];
+	for (int i = 0; i < 2 * 128; i++) {
+		frames[i] = (int16_t)i;
 	}
-}
 
+	Check(ring.Write(frames, 100) == 100, "write fits");
+	Check(ring.Available_Read() == 100 && ring.Available_Write() == 28, "counts after write");
+	Check(ring.Write(frames, 50) == 28, "write clamps to the room left");
+	Check(ring.Frames_Pushed() == 128, "pushed counter");
 
-TEST_CASE_FIXTURE(PcmFixture, "a PCM discard drops frames, clamped to what is available, and the counters run past the capacity until a reset")
-{
 	int16_t out[2 * 128];
-	ring.Write(Frames, 128);
-	ring.Read(out, 128);
-	ring.Write(Frames, 96);
-	ring.Read(out, 96);
+	Check(ring.Read(out, 60) == 60, "partial read");
+	Check(out[0] == 0 && out[119] == 119, "read returns the earliest frames");
+	Check(ring.Frames_Consumed() == 60, "consumed counter");
+	Check(ring.Read(out, 200) == 68, "read clamps to what is available");
+	Check(out[0] == 120, "read continues where it left off");
+	Check(ring.Available_Read() == 0, "empty after draining");
+	Check(ring.Read(out, 10) == 0, "read on empty ring returns zero");
 
-	CHECK(ring.Write(Frames, 40) == 40u);
-	CHECK(ring.Discard(15) == 15u);
-	CHECK(ring.Available_Read() == 25u);
-	CHECK(ring.Discard(100) == 25u);
-	CHECK(ring.Frames_Consumed() == 128u + 96u + 40u);
+	// Wrap: the write cursor is at 128, so the next write starts at slot 0.
+	Check(ring.Write(frames, 96) == 96, "write across the wrap point");
+	Check(ring.Read(out, 96) == 96, "read across the wrap point");
+	bool intact = true;
+	for (int i = 0; i < 2 * 96; i++) {
+		if (out[i] != frames[i]) intact = false;
+	}
+	Check(intact, "data survives the wrap");
+
+	Check(ring.Write(frames, 40) == 40, "write for discard");
+	Check(ring.Discard(15) == 15, "discard drops frames");
+	Check(ring.Available_Read() == 25, "count after discard");
+	Check(ring.Discard(100) == 25, "discard clamps to what is available");
+	Check(ring.Frames_Consumed() == 128 + 96 + 40, "consumed counter keeps counting past capacity");
 
 	ring.Reset();
-	CHECK(ring.Frames_Consumed() == 0u);
-	CHECK(ring.Frames_Pushed() == 0u);
+	Check(ring.Frames_Consumed() == 0 && ring.Frames_Pushed() == 0, "reset zeroes both counters");
 }
 
 
-TEST_CASE("a PCM stream shared by two threads arrives whole and in order")
+void Test_Pcm_Ring_Threads(void)
 {
 	PcmRingClass ring;
-	REQUIRE(ring.Init(1024, 1));
+	Check(ring.Init(1024, 1), "threaded ring init");
 
 	uint32_t const TOTAL = 500000;
-	uint32_t wrong = 0;
+	bool intact = true;
 
 	std::thread consumer([&]() {
 		int16_t out[300];
@@ -213,13 +170,12 @@ TEST_CASE("a PCM stream shared by two threads arrives whole and in order")
 		while (expect < TOTAL) {
 			unsigned got = ring.Read(out, 300);
 			for (unsigned i = 0; i < got; i++) {
-				if (out[i] != (int16_t)(expect & 0x7FFF)) wrong++;
+				if (out[i] != (int16_t)(expect & 0x7FFF)) intact = false;
 				expect++;
 			}
 		}
 	});
 
-	// A write the consumer is too far behind to take whole is regenerated from where it stopped.
 	int16_t in[257];
 	uint32_t next = 0;
 	while (next < TOTAL) {
@@ -228,9 +184,27 @@ TEST_CASE("a PCM stream shared by two threads arrives whole and in order")
 		for (unsigned i = 0; i < count; i++) {
 			in[i] = (int16_t)((next + i) & 0x7FFF);
 		}
-		next += ring.Write(in, count);
+		unsigned written = ring.Write(in, count);
+		next += written;
+		if (written < count) {
+			// The consumer is behind; the remainder is regenerated on the next pass.
+		}
 	}
 	consumer.join();
 
-	CHECK(wrong == 0u);
+	Check(intact, "threaded PCM stream arrives whole and in order");
+}
+
+} // namespace
+
+
+int main(void)
+{
+	Test_Command_Ring_Basics();
+	Test_Command_Ring_Threads();
+	Test_Pcm_Ring_Basics();
+	Test_Pcm_Ring_Threads();
+
+	std::printf("audioring: %d checks, %d failures\n", Checked, Failures);
+	return(Failures == 0 ? 0 : 1);
 }

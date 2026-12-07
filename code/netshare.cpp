@@ -10,9 +10,12 @@
 #include "always.h"
 
 #include "netshare.h"
+#include "ui/uilobby.h"
+#include "ui/uimessagebox.h"
+#include "ui/uiscenariopick.h"
+#include "ui/uishell.h"
 
 #include "_rules.h"
-#include "_ui.h"
 #include "conquer.h"
 #include "data.h"
 #include "dbgprint.h"
@@ -32,10 +35,8 @@
 #include "sendfile.h"
 #include "session.h"
 #include "stimer.h"
-#include "ui/screens/msgbox/uimsgbox.h"
-#include "ui/screens/scenario/uiscenario.h"
-#include "utf8.h"
 #include "wdtnet.h"
+#include "utf8.h"
 #include "worlddom.h"
 #include "wstring.h"
 #include "xpipe.h"
@@ -101,26 +102,11 @@ unsigned int Wstring_Hash(Wstring & string)
 }
 
 
-static std::vector<NetChatLineType> _ChatLog;
-
-
-std::vector<NetChatLineType> const & Net2_Chat_Log(void)
-{
-	return(_ChatLog);
-}
-
-
 /// <summary>
-/// Empties the lobby chat. The lobby screen calls this as it closes.
-/// </summary>
-void Net2_Clear_Chat_Log(void)
-{
-	_ChatLog.clear();
-}
-
-
-/// <summary>
-/// Adds a formatted message to the lobby's chat log.
+/// Prints a formatted chat message to the player.
+/// This routine hunts down the topmost dialog that has somewhere to show public and private
+/// messages and puts the text there, so the caller does not have to know which dialog the
+/// player is looking at. If no dialog wants chat messages, the message is quietly dropped.
 /// </summary>
 /// <param name="color">Color to display the message in, or -1 for the default.</param>
 /// <param name="fmt">Printf style format string for the message.</param>
@@ -131,15 +117,15 @@ void __cdecl PMessagePrintf(int color, const char * fmt, ...)
 	memset(buffer, 0, sizeof(buffer));
 
 	va_start(va, fmt);
-	vsnprintf(buffer, sizeof(buffer), fmt, va);
+	vsprintf(buffer, fmt, va);
 	va_end(va);
 
-	buffer[UTF8::Boundary_Before(buffer, sizeof(buffer) - 1)] = '\0';
-
-	if (_ChatLog.size() >= 500) {
-		_ChatLog.erase(_ChatLog.begin());
+	// The line is recorded where it is composed rather than where it is drawn, so a
+	// presentation that draws a different number of times cannot lose one or repeat one.
+	if (UILobbyPresenterClass * const lobby = UI_Lobby_Screen()) {
+		lobby->Record_Message(color, buffer);
 	}
-	_ChatLog.push_back(NetChatLineType{color, buffer});
+
 }
 
 
@@ -177,6 +163,45 @@ int CountAliveTeams(HouseClass * house)
 		}
 	}
 	return(count);
+}
+
+
+/// <summary>
+/// Displays an owner drawn message box and waits for an answer.
+/// Use this routine in place of the Windows message box so that the prompt matches the
+/// game's artwork. The box holds up the caller, but the supplied callback is polled while it
+/// is on screen so that network traffic keeps flowing.
+/// </summary>
+/// <param name="text">The message to display. Nothing at all happens for an empty
+/// message.</param>
+/// <param name="type">The button layout to use; MB_OK, MB_OKCANCEL or MB_YESNO.</param>
+/// <param name="callback">Idle routine to poll while the box is up.</param>
+/// <returns>Returns with the control ID of the button the player pressed. Zero is returned
+/// if there was nothing to display.</returns>
+int ODMessageBox(const char * text, int type, bool (*callback)(void))
+{
+	if (text != NULL && strlen(text) > 0) {
+
+		// The box carries the captions the three templates held and the caller's poll goes to
+		// the screen's service, which is what the dialog's wait loop did with it.
+		char const * const ok = Fetch_String(TXT_OK);
+		char const * first = ok;
+		char const * second = NULL;
+		if (type == MB_OKCANCEL) {
+			second = Fetch_String(TXT_CANCEL);
+		} else if (type == MB_YESNO) {
+			first = Fetch_String(TXT_YES);
+			second = Fetch_String(TXT_NO);
+		}
+
+		UIResult const result = UI_Message_Box_Screen(text, 0, first, second, NULL, callback);
+
+		if (type == MB_YESNO) {
+			return(result.Value == 0 ? IDYES : IDNO);
+		}
+		return(result.Value == 0 ? IDOK : IDCANCEL);
+	}
+	return(0);
 }
 
 
@@ -510,7 +535,7 @@ bool DecodePubGameopt(char * options, char * name)
 		if (stricmp(Session.ScenarioFileName, token) != 0) {
 			same_scenario = false;
 		}
-		strncpy(Session.ScenarioFileName, token, sizeof(Session.ScenarioFileName));
+		UTF8::Copy(Session.ScenarioFileName, sizeof(Session.ScenarioFileName), token);
 		strcpy(Scen->ScenarioName, Session.ScenarioFileName);
 	}
 
@@ -519,7 +544,7 @@ bool DecodePubGameopt(char * options, char * name)
 		if (strcmp(Session.ScenarioDigest, digest) != 0) {
 			same_scenario = false;
 		}
-		strncpy(Session.ScenarioDigest, digest, sizeof(Session.ScenarioDigest)-1);
+		UTF8::Copy(Session.ScenarioDigest, sizeof(Session.ScenarioDigest), digest);
 	}
 
 	if (!same_scenario || strlen(Session.Options.ScenarioDescription) == 0) {
@@ -534,7 +559,7 @@ bool DecodePubGameopt(char * options, char * name)
 			}
 		}
 		if (!found && scenario_description != NULL) {
-			strcpy(Session.Options.ScenarioDescription, scenario_description);
+			UTF8::Copy(Session.Options.ScenarioDescription, sizeof(Session.Options.ScenarioDescription), scenario_description);
 		}
 		if (stricmp(Session.ScenarioFileName, RANDOM_MAP_FILE_NAME) == 0) {
 			strcpy(Session.Options.ScenarioDescription, Fetch_String(TXT_RANDOM_MAP_DESCRIPTION));
@@ -551,7 +576,7 @@ bool DecodePubGameopt(char * options, char * name)
 
 	if (!same_scenario) {
 		DebugString("Not same scenario...");
-		Update_Network_Dialog_Preview();
+		Rebuild_Network_Map_Preview();
 	}
 
 	if (digest == NULL) {
@@ -587,6 +612,12 @@ bool DecodePubGameopt(char * options, char * name)
 
 	free(string);
 
+	// The settings the host sent are on the model where they arrived, not where a control is
+	// written, so a presentation that is not a window sees them too.
+	if (UILobbyPresenterClass * const lobby = UI_Lobby_Screen()) {
+		lobby->Options_Received();
+	}
+
 	if (_last_unit_count != Session.Options.UnitCount) do_decode = true;
 	if (_last_tech_level != BuildLevel) do_decode = true;
 	if (_last_credits != Session.Options.Credits) do_decode = true;
@@ -616,8 +647,13 @@ bool DecodePubGameopt(char * options, char * name)
 			sprintf(buffer, "A0");
 			SendPublicGameopts(buffer);
 		}
+
+		if (UILobbyPresenterClass * const lobby = UI_Lobby_Screen()) {
+			lobby->CanAccept = true;
+		}
 	}
 
+	Net2DisplayUsers();
 
 	_last_unit_count = Session.Options.UnitCount;
 	_last_tech_level = BuildLevel;
@@ -681,13 +717,21 @@ int RandomMapWaypointCount(int index)
 }
 
 
+static int LastPreviewedScenario;
+
+
 /// <summary>
-/// Lets the host choose the scenario for the game.
+/// Runs the map selection screen.
+/// This is the entry a screen uses rather than a dialog, because a presenter names no
+/// window.
 /// </summary>
-/// <returns>True when the player settled on a map.</returns>
-bool Scenario_Dialog(void)
+/// <returns>bool; Did the player settle on a map?</returns>
+bool Pick_Scenario_Screen(void)
 {
-	return(UI_Scenario_Dialog());
+	UIScenarioPickPresenterClass screen;
+	screen.Refresh();
+
+	return(UI_Scenario_Pick_Screen(screen).Outcome == UIResult::OUTCOME_ACCEPTED);
 }
 
 
@@ -724,21 +768,18 @@ void PregameSetup(void)
 
 
 /// <summary>
-/// Updates the map preview shown in a network game dialog.
-/// This routine is called whenever the selected scenario changes. A guest that does not have
-/// the scenario locally asks the host for a preview instead of building one, so the picture
-/// may not appear until that download arrives.
+/// Rebuilds the map preview for the scenario the session currently names.
+/// This is the half of the update that owns the preview itself, split from the half that
+/// tells a window to repaint, so a presentation that is not a window can ask for it.
 /// </summary>
-/// <returns>bool; Was a preview built? None is built for a scenario this machine does not
-/// hold, or for a guest whose preview has not arrived from the host yet.</returns>
-bool Update_Network_Dialog_Preview(void)
+void Rebuild_Network_Map_Preview(void)
 {
 	delete MultiplayerMapPreview;
 	MultiplayerMapPreview = NULL;
 
 	switch (Session.Type) {
 		case GAME_IPX:
-			if (Net2LobbyPhase == NET2_LOBBY_GUEST && !Find_Local_Scenario(Session.ScenarioFileName, Session.ScenarioFileLength, Session.ScenarioDigest, Session.ScenarioIsOfficial)) {
+			if (Net2LobbyScreenID() == IDD_MPLAYER_GUEST && !Find_Local_Scenario(Session.ScenarioFileName, Session.ScenarioFileLength, Session.ScenarioDigest, Session.ScenarioIsOfficial)) {
 				GlobalPacketType packet;
 				memset(&packet, 0, sizeof(packet));
 				packet.Command = NET_REQ_PREVIEW;
@@ -751,7 +792,7 @@ bool Update_Network_Dialog_Preview(void)
 				while (Ipx.Global_Num_Send() != 0) {
 					Call_Back();
 				}
-				return(false);
+				return;
 			}
 			break;
 	}
@@ -762,7 +803,7 @@ bool Update_Network_Dialog_Preview(void)
 			delete MultiplayerMapPreview;
 			MultiplayerMapPreview = NULL;
 		}
-		return(false);
+		return;
 	}
 
 	if (MultiplayerMapPreview != NULL) {
@@ -770,14 +811,10 @@ bool Update_Network_Dialog_Preview(void)
 		MultiplayerMapPreview = NULL;
 	}
 	MultiplayerMapPreview = new MapPreviewClass;
-	if (MultiplayerMapPreview == NULL) {
-		return(false);
+	if (MultiplayerMapPreview != NULL) {
+		MultiplayerMapPreview->Read_INI_Preview(Session.ScenarioFileName);
 	}
-
-	MultiplayerMapPreview->Read_INI_Preview(Session.ScenarioFileName);
-	return(true);
 }
-
 
 
 /// <summary>
@@ -786,6 +823,11 @@ bool Update_Network_Dialog_Preview(void)
 /// ready, the compressed preview file is downloaded, and the decompressed image becomes the
 /// preview shown in the multiplayer dialog.
 /// </summary>
+// The largest paletted preview block a host may declare, which is far above the picture the
+// game itself makes and well below a length that could not be allocated.
+static int const MAX_PREVIEW_BLOCK_SIZE = 4 * 1024 * 1024;
+
+
 void Receive_Random_Map_Preview(void)
 {
 	Ipx.Set_Timing(50, -1, 5000);
@@ -819,24 +861,47 @@ void Receive_Random_Map_Preview(void)
 	DebugString("Loading the compressed preview image\n");
 	CDFileClass file(preview_name);
 	int size = file.Size();
+
+	// The file came from the host, so its declared decompressed length is checked before it
+	// is used to size anything.
+	if (size <= (int)sizeof(int)) {
+		DebugString("Preview file is too short to carry a length\n");
+		Ipx.Set_Timing(TIMER_SECOND / 2, -1, 10 * TIMER_SECOND);
+		return;
+	}
+
 	char * buffer = new char[size];
 	file.Read(buffer, size);
 	int preview_size = ((int *)buffer)[0];
 
+	if (preview_size <= 0 || preview_size > MAX_PREVIEW_BLOCK_SIZE) {
+		DebugString("Preview file declares an unusable length of %d bytes\n", preview_size);
+		delete [] buffer;
+		Ipx.Set_Timing(TIMER_SECOND / 2, -1, 10 * TIMER_SECOND);
+		return;
+	}
+
 	DebugString("Decompressing the preview image\n");
 
-	BufferStraw bstraw(&((int *)buffer)[1], size);
+	BufferStraw bstraw(&((int *)buffer)[1], size - (int)sizeof(int));
 	LZOStraw lzostraw(LZOStraw::DECOMPRESS);
 	lzostraw.Get_From(&bstraw);
-	char * preview = new char[2 * preview_size];
-	lzostraw.Get(preview, preview_size);
+	char * preview = new char[preview_size];
+	int const decompressed = lzostraw.Get(preview, preview_size);
 
 	DebugString("Creating the new preview surface\n");
 	if (MultiplayerMapPreview) {
 		delete MultiplayerMapPreview;
 	}
 	MultiplayerMapPreview = new MapPreviewClass;
-	MultiplayerMapPreview->Create_Preview_Surface(preview);
+	if (!MultiplayerMapPreview->Create_Preview_Surface(preview, decompressed)) {
+		DebugString("Preview block does not describe a usable picture\n");
+	}
+	// The picture arrived from the host rather than being rebuilt here, so the screen showing
+	// it is told directly; the dialog got the same news from an InvalidateRect.
+	if (UILobbyPresenterClass * const lobby = UI_Lobby_Screen()) {
+		lobby->PreviewGeneration++;
+	}
 
 	DebugString("Cleaning up the temporary decompression buffers\n");
 	delete [] preview;
@@ -848,14 +913,16 @@ void Receive_Random_Map_Preview(void)
 
 /// <summary>
 /// Sets the session's scenario information from the scenario list.
-/// An invalid index clears the selection. A missing scenario file leaves the previous
-/// selection unchanged and shows an error message.
+/// This routine is used whenever the host picks a different map. If the scenario file is not
+/// on the hard drive, the player is asked for the disk that holds it, and the selection
+/// fails if that disk cannot be made available.
 /// </summary>
-/// <param name="index">Index into the multiplayer scenario list.</param>
+/// <param name="index">Index into the multiplayer scenario list, or -1 to clear the
+/// selection.</param>
 /// <returns>bool; Was the scenario information set?</returns>
 bool Set_Scenario_Info_From_Index(int index)
 {
-	if (index < 0 || index >= Session.Scenarios.Count()) {
+	if (index == -1) {
 		Session.ScenarioFileName[0] = '\0';
 		Session.ScenarioDigest[0] = '\0';
 		Session.ScenarioFileLength = 0;
@@ -927,7 +994,7 @@ void Send_Preview_To_Guests(void)
 				Call_Back();
 
 				GlobalPacketType response = {};
-				int length = 0;
+				int length = 455;
 				unsigned short product_id;
 
 				if (Ipx.Get_Global_Message(&response, sizeof(response), &length, &sender_address, &product_id)) {
@@ -991,12 +1058,13 @@ void Send_Preview_To_Guests(void)
 /// from another. The map description is deliberately left out -- renaming a map does not
 /// make it a different map.
 /// </summary>
-/// <param name="digest">Buffer to fill in with the digest string.</param>
-/// <param name="bufsize">Size of the destination buffer.</param>
-void CalcRandomMapDigest(char * digest, int bufsize)
+/// <returns>Returns with the digest string for the map.</returns>
+/// <remarks>The digest is allocated by this routine. The caller must delete it.</remarks>
+char * CalcRandomMapDigest(void)
 {
 	unsigned char * data;
 	char description[sizeof(RandomMapGen.SeedData.MapDescription)];
+	char * digest;
 	int size;
 	unsigned char *bytes;
 	unsigned int val;
@@ -1033,8 +1101,10 @@ void CalcRandomMapDigest(char * digest, int bufsize)
 		}
 	}
 
-	snprintf(digest, bufsize, "%08X", checksum);
+	digest = new char[12];
+	sprintf(digest, "%08X", checksum);
 	memcpy(RandomMapGen.SeedData.MapDescription, description, sizeof(description));
+	return(digest);
 }
 
 
@@ -1049,7 +1119,7 @@ void CalcRandomMapDigest(char * digest, int bufsize)
 int CreateRandomMap(void)
 {
 	int result;
-	if (Session.Is_Network_Game()) {
+	if (Session.Type == GAME_IPX || Session.Type == GAME_INTERNET) {
 		result = Do_Random_Map_Dialog(Net2Callback);
 	} else {
 		result = Do_Random_Map_Dialog(MapGen_Call_Back);
@@ -1076,10 +1146,10 @@ int CreateRandomMap(void)
 	}
 
 	if (!found) {
-		char digest[RANDOM_MAP_DIGEST_SIZE];
-		CalcRandomMapDigest(digest, sizeof(digest));
+		char * digest = CalcRandomMapDigest();
 		MultiMission * scenario = new MultiMission(RANDOM_MAP_FILE_NAME, RandomMapGen.SeedData.MapDescription, digest);
 		Session.Scenarios.Add(scenario);
+		delete digest;
 	} else {
 		Session.Scenarios[index]->Set_Description(RandomMapGen.SeedData.MapDescription);
 	}

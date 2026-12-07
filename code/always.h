@@ -100,8 +100,8 @@
 
 #define _MAX_DRIVE 3
 #define _MAX_DIR   256
-#define _MAX_FNAME 256
-#define _MAX_EXT   256
+#define _MAX_FNAME 255
+#define _MAX_EXT   8
 #define _MAX_PATH  512
 #define MAX_PATH   _MAX_PATH
 #define _CONTROL   0x20  // space, first non-control character in ASCII
@@ -110,87 +110,139 @@
 #define stricmp  strcasecmp
 #define _stricmp strcasecmp
 #define strnicmp strncasecmp
+#define _strnicmp strncasecmp
 #define memicmp  strncasecmp
+#define _memicmp strncasecmp
 #define __cdecl
 
-#include <cctype>
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <cctype>
+#include <unistd.h>
 
-inline void _makepath(char * path, char const * drive, char const * dir, char const * fname, char const * ext)
+/// The USER32 formatter the game uses for short strings. Windows caps its output at 1024
+/// characters, so the substitute caps it at the same place rather than at the buffer.
+inline static int wvsprintf(char* buffer, const char* format, va_list args)
 {
-	if (path == nullptr) return;
-
-	size_t length = 0;
-
-	auto append = [&](char const * text, size_t count) {
-		size_t room = _MAX_PATH - 1 - length;
-		if (count > room) count = room;
-		memcpy(path + length, text, count);
-		length += count;
-	};
-
-	if (drive != nullptr && drive[0] != '\0') {
-		append(drive, 1);
-		append(":", 1);
-	}
-
-	if (dir != nullptr && dir[0] != '\0') {
-		size_t count = strlen(dir);
-		append(dir, count);
-		if (dir[count - 1] != '\\' && dir[count - 1] != '/') {
-			append("/", 1);
-		}
-	}
-
-	if (fname != nullptr) {
-		append(fname, strlen(fname));
-	}
-
-	if (ext != nullptr && ext[0] != '\0') {
-		if (ext[0] != '.') {
-			append(".", 1);
-		}
-		append(ext, strlen(ext));
-	}
-
-	path[length] = '\0';
+	return(vsnprintf(buffer, 1024, format, args));
 }
 
-inline void _splitpath(char const * path, char * drive, char * dir, char * fname, char * ext)
+inline static int wsprintf(char* buffer, const char* format, ...)
 {
-	if (drive != nullptr) drive[0] = '\0';
-	if (dir != nullptr) dir[0] = '\0';
-	if (fname != nullptr) fname[0] = '\0';
-	if (ext != nullptr) ext[0] = '\0';
+	va_list args;
+	va_start(args, format);
+	int const result = wvsprintf(buffer, format, args);
+	va_end(args);
+	return(result);
+}
 
-	if (path == nullptr) return;
+inline static long filelength(int handle)
+{
+	off_t const here = lseek(handle, 0, SEEK_CUR);
+	if (here < 0) {
+		return(-1);
+	}
+	off_t const end = lseek(handle, 0, SEEK_END);
+	lseek(handle, here, SEEK_SET);
+	return((long)end);
+}
 
-	char const * rest = path;
+inline static int freopen_s(FILE** stream, const char* path, const char* mode, FILE* old)
+{
+	if (stream == NULL) {
+		return(-1);
+	}
+	*stream = freopen(path, mode, old);
+	return(*stream != NULL ? 0 : -1);
+}
 
+inline static void _makepath(char* path, const char* drive, const char* dir, const char* fname, const char* ext)
+{
+	if (!path) {
+		return;
+	}
+
+	path[0] = '\0';
+
+	if (drive && drive[0] != '\0') {
+		sprintf(path + strlen(path), "%c:", drive[0]);
+	}
+
+	if (dir && dir[0] != '\0') {
+		char const last = dir[strlen(dir) - 1];
+		sprintf(path + strlen(path), "%s%s", dir, (last == '/' || last == '\\') ? "" : "/");
+	}
+
+	if (fname && fname[0] != '\0') {
+		sprintf(path + strlen(path), "%s", fname);
+	}
+
+	if (ext && ext[0] != '\0') {
+		sprintf(path + strlen(path), "%s%s", (ext[0] == '.' ? "" : "."), ext);
+	}
+}
+
+/// <summary>
+/// Splits a path into the components the caller asked for.
+/// Every non-null component is written, empty where the path has nothing to put in it, so a
+/// caller may ask for any subset. Each buffer must hold its documented _MAX_ size, and the
+/// extension carries its leading dot as the Microsoft routine's does.
+/// </summary>
+inline static void _splitpath(const char* path, char* drive, char* dir, char* fname, char* ext)
+{
+	if (drive) drive[0] = '\0';
+	if (dir) dir[0] = '\0';
+	if (fname) fname[0] = '\0';
+	if (ext) ext[0] = '\0';
+
+	if (!path) {
+		return;
+	}
+
+	// A path read out of a game file was written on Windows, so both separators and a drive
+	// letter are recognised whatever the host uses.
+	const char* start = path;
 	if (path[0] != '\0' && path[1] == ':') {
-		if (drive != nullptr) snprintf(drive, _MAX_DRIVE, "%.2s", path);
-		rest = path + 2;
+		if (drive) {
+			drive[0] = path[0];
+			drive[1] = ':';
+			drive[2] = '\0';
+		}
+		start = path + 2;
 	}
 
-	char const * name = rest;
-	for (char const * scan = rest; *scan != '\0'; ++scan) {
-		if (*scan == '\\' || *scan == '/') {
-			name = scan + 1;
+	const char* slash = NULL;
+	for (const char* scan = start; *scan != '\0'; ++scan) {
+		if (*scan == '/' || *scan == '\\') {
+			slash = scan;
 		}
 	}
 
-	if (dir != nullptr) snprintf(dir, _MAX_DIR, "%.*s", (int)(name - rest), rest);
+	const char* base = (slash != NULL) ? slash + 1 : start;
 
-	char const * dot = name + strlen(name);
-	for (char const * scan = name; *scan != '\0'; ++scan) {
-		if (*scan == '.') {
-			dot = scan;
-		}
+	if (dir && slash != NULL) {
+		size_t length = (size_t)(base - start);
+		if (length > _MAX_DIR - 1) length = _MAX_DIR - 1;
+		memcpy(dir, start, length);
+		dir[length] = '\0';
 	}
 
-	if (fname != nullptr) snprintf(fname, _MAX_FNAME, "%.*s", (int)(dot - name), name);
-	if (ext != nullptr) snprintf(ext, _MAX_EXT, "%s", dot);
+	const char* dot = strrchr(base, '.');
+
+	if (fname) {
+		size_t length = (dot != NULL) ? (size_t)(dot - base) : strlen(base);
+		if (length > _MAX_FNAME - 1) length = _MAX_FNAME - 1;
+		memcpy(fname, base, length);
+		fname[length] = '\0';
+	}
+
+	if (ext && dot != NULL) {
+		size_t length = strlen(dot);
+		if (length > _MAX_EXT - 1) length = _MAX_EXT - 1;
+		memcpy(ext, dot, length);
+		ext[length] = '\0';
+	}
 }
 
 inline static char* strupr(char* str)

@@ -38,5 +38,6 @@
 class SystemTimerClass;
 class MillisecondSystemTimerClass;
 
-extern CDTimerClass<MillisecondSystemTimerClass> FrameTimer;
+extern CDTimerClass<SystemTimerClass> FrameTimer;
+extern CDTimerClass<MillisecondSystemTimerClass> NetFrameTimer;
 extern TTimerClass<SystemTimerClass> TickCount;

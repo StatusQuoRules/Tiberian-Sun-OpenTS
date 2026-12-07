@@ -37,10 +37,9 @@
 
 #include "data.h"
 
-#include "sdl/sdlwindow.h"
 #include "utf8.h"
 
-#include <new.h>
+#include <new>
 
 HINSTANCE LanguageResources;
 
@@ -268,6 +267,31 @@ char const * Fetch_String(int id)
 
 
 /// <summary>
+/// Fetches a raw resource from the language library.
+/// This routine locates the named resource and locks it down so that the caller may read
+/// straight out of it. The data stays mapped for as long as the library is loaded, so
+/// there is nothing to release afterwards.
+/// </summary>
+/// <param name="resname">Name or identifier of the resource to fetch.</param>
+/// <param name="restype">Type of the resource to fetch.</param>
+/// <returns>Returns with a pointer to the resource data. Otherwise, NULL is returned.</returns>
+void const * Fetch_Resource(LPCSTR resname, LPCSTR restype)
+{
+	HRSRC handle = FindResource(LanguageResources, resname, restype);
+	if (handle == NULL) {
+		return(NULL);
+	}
+
+	HGLOBAL rhandle = LoadResource(LanguageResources, handle);
+	if (rhandle == NULL) {
+		return(NULL);
+	}
+
+	return(LockResource(rhandle));
+}
+
+
+/// <summary>
 /// Loads a compressed picture into the buffer specified.
 /// This routine is a convenience layer over Load_Uncompress for callers that deal in whole
 /// screen images and would rather think in pages than in bytes.
@@ -331,10 +355,12 @@ bool Init_Language_Resources(bool show_error)
 		if (LanguageResources == NULL) {
 
 			if (show_error == true) {
-				Main_Window_Error_Box("Tiberian Sun",
+				MessageBox(NULL,
 					"Unable to initialize Language.dll, please reinstall Tiberian Sun.\n"
-					"Keine Initialisierung von Language.DLL m\xC3\xB6glich. Bitte installieren Sie Tiberian Sun erneut.\n"
-					"Initialisation de Language.DLL impossible. Veuillez r\xC3\xA9installer Tiberian Sun.");
+					"Keine Initialisierung von Language.DLL m\xF6glich. Bitte installieren Sie Tiberian Sun erneut.\n"
+					"Initialisation de Language.DLL impossible. Veuillez r\xE9installer Tiberian Sun.",
+					"Tiberian Sun",
+					MB_ICONERROR);
 
 			}
 

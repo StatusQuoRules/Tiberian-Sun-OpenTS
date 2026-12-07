@@ -7,14 +7,6 @@ when_omitted:
   value: "100"
 ---
 
-`SurvivorDivisor` works as a price per survivor. A structure yields one survivor for every `SurvivorDivisor` credits of the part of its cost that [`SurvivorRate`](/keys/survivorrate/) keeps, rounded down. That part must reach five times the divisor to yield the maximum of five survivors. A part smaller than the divisor still yields one.
+The count is the structure's cost multiplied by [`SurvivorRate`](/keys/survivorrate/) and divided by this figure, then clamped to between 1 and 5. A structure therefore yields roughly one survivor per hundred credits of half its cost before the clamp bites.
 
-```ini title="rules.ini"
-[General]
-SurvivorRate=.4
-SurvivorDivisor=200  ; a 1,000-credit structure yields two survivors
-```
-
-A structure that has [changed hands](/systems/capture/#what-changes-hands) uses twice the divisor for the rest of the match, which roughly halves its survivors. The divisor doubles only once, however many times the structure changes hands.
-
-`SurvivorDivisor=0` gives every structure no survivors.
+A structure that has [changed hands](/systems/capture/#what-changes-hands) doubles the divisor, halving its count for the rest of the match. A value of `0` is checked before the division and produces no survivors rather than a division by zero.

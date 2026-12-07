@@ -76,6 +76,7 @@
 
 #include <algorithm>
 #include <windef.h>
+#include "chaos.h"
 
 
 /***********************************************************************************************
@@ -123,7 +124,7 @@ int Modify_Damage(int damage, WarheadTypeClass const * warhead, ArmorType armor,
 	}
 
 	int modified = damage * warhead->Modifier[armor];
-	damage = (Rule->MinDamage > 0) ? 1 : 0;
+	damage = 1;
 	if (modified) {
 		damage = modified;
 	}
@@ -479,7 +480,7 @@ void Explosion_Damage(Coord const & coord, int strength, TechnoClass * source, W
 			ittype1 == IsometricTileTypeClass::BridgeMiddle2 + 0 || ittype1 == IsometricTileTypeClass::BridgeMiddle2 + 1 ||
 			ittype1 == IsometricTileTypeClass::BridgeMiddle2 + 2 || ittype1 == IsometricTileTypeClass::BridgeMiddle2 + 3) {
 			if (!cellptr->IsUnderBridge || coord.Z <= BRIDGE_LEPTON_HEIGHT + LEVEL_LEPTON_H * (cellptr->Height + 1) && coord.Z > BRIDGE_LEPTON_HEIGHT + LEVEL_LEPTON_H * (cellptr->Height - 2)) {
-				if (warhead->IsWallDestroyer && (warhead == Rule->IonCannonWarhead || Random_Pick(1, Rule->BridgeStrength) < strength)) {
+				if (warhead->IsWallDestroyer && (warhead == Rule->IonCannonWarhead || Random_Pick(1, V32_Bridge_Strength()) < strength)) {
 					bool bridge_damaged = false;
 					int tries=4;
 					do {
@@ -508,7 +509,7 @@ void Explosion_Damage(Coord const & coord, int strength, TechnoClass * source, W
 			ittype2 == IsometricTileTypeClass::BridgeMiddle2 + 0 || ittype2 == IsometricTileTypeClass::BridgeMiddle2 + 1 ||
 			ittype2 == IsometricTileTypeClass::BridgeMiddle2 + 2 || ittype2 == IsometricTileTypeClass::BridgeMiddle2 + 3) {
 			if (!cellptr->IsUnderBridge || coord.Z <= BRIDGE_LEPTON_HEIGHT + LEVEL_LEPTON_H * (cellptr->Height + 1) && coord.Z > BRIDGE_LEPTON_HEIGHT + LEVEL_LEPTON_H * (cellptr->Height - 2)) {
-				if (warhead->IsWallDestroyer && (warhead == Rule->IonCannonWarhead || Random_Pick(1, Rule->BridgeStrength) < strength)) {
+				if (warhead->IsWallDestroyer && (warhead == Rule->IonCannonWarhead || Random_Pick(1, V32_Bridge_Strength()) < strength)) {
 					bool bridge_damaged = false;
 					int tries=4;
 					do {
@@ -530,7 +531,7 @@ void Explosion_Damage(Coord const & coord, int strength, TechnoClass * source, W
 		}
 
 		if (cellptr->Overlay >= OVERLAY_LOWBRIDGE_01 && cellptr->Overlay <= OVERLAY_LOWBRIDGE_26) {
-			if (warhead == Rule->IonCannonWarhead || Random_Pick(1, Rule->BridgeStrength) < strength) {
+			if (warhead == Rule->IonCannonWarhead || Random_Pick(1, V32_Bridge_Strength()) < strength) {
 				bool destroyed = Map.Damage_Low_Bridge(cell);
 				Map.Damage_Low_Bridge(cell);
 				if (destroyed) {

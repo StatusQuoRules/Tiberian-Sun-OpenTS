@@ -525,11 +525,11 @@ registered_commands:
     source: code/init.cpp
     class: CenterREventCommandClass
     guard: null
-- id: Diplomacy
-  route_id: diplomacy
+- id: ToggleRadar
+  route_id: toggleradar
   kind: registered
-  title: Diplomacy
-  description: Opens or closes the panel of players, alliances, shared control, chat and connections.
+  title: Radar Toggle
+  description: Toggle radar display mode on / off.
   category: Interface
   audience: player
   availability:
@@ -538,7 +538,7 @@ registered_commands:
     - debug
   _provenance:
     source: code/init.cpp
-    class: DiplomacyCommandClass
+    class: ToggleRadarCommandClass
     guard: null
 - id: TogglePower
   route_id: togglepower
@@ -614,21 +614,6 @@ registered_commands:
   _provenance:
     source: code/init.cpp
     class: AllianceCommandClass
-    guard: null
-- id: GrantControl
-  route_id: grantcontrol
-  kind: registered
-  title: Grant Control
-  description: Lets the owner of the selected allied object command your units, or takes that back.
-  category: Control
-  audience: player
-  availability:
-    builds:
-    - release
-    - debug
-  _provenance:
-    source: code/init.cpp
-    class: GrantControlCommandClass
     guard: null
 - id: CenterBase
   route_id: centerbase
@@ -1519,7 +1504,7 @@ registered_commands:
   route_id: screencapture
   kind: registered
   title: Screen Capture
-  description: Take a snapshot of the game screen. (Saved as 'SCRNxxxx.png' in the Screenshots folder.)
+  description: Take a snapshot of the game screen. (Saved as 'SCRNxxxx.PCX' file in Tiberian Sun run directory.)
   category: Interface
   audience: player
   availability:
@@ -1575,6 +1560,22 @@ registered_commands:
   _provenance:
     source: code/init.cpp
     class: SelectSameTypeCommandClass
+    guard: null
+- id: SelectCombat
+  route_id: selectcombat
+  kind: registered
+  title: Select Combat Units
+  description: Selects all of your armed units across the whole map, leaving out harvesters, MCVs
+    and engineers.
+  category: Selection
+  audience: player
+  availability:
+    builds:
+    - release
+    - debug
+  _provenance:
+    source: code/init.cpp
+    class: SelectCombatUnitsCommandClass
     guard: null
 - id: VeterancyFilter
   route_id: veterancyfilter
@@ -1763,7 +1764,7 @@ registered_commands:
   kind: registered
   title: Message to All
   description: Starts a message to every player.
-  category: Interface
+  category: Chat
   audience: player
   availability:
     builds:
@@ -1778,7 +1779,7 @@ registered_commands:
   kind: registered
   title: Message to Team
   description: Starts a message to your allies, or to the other observers while you watch.
-  category: Interface
+  category: Chat
   audience: player
   availability:
     builds:
@@ -1817,6 +1818,19 @@ fixed_controls:
     - debug
   bindings:
   - Space
+  context: In-game
+  _provenance:
+    source: code/mainloop.cpp
+    guard: null
+- id: fixed:map-zoom
+  route_id: fixed-map-zoom
+  kind: fixed
+  title: Map zoom
+  description: Toggles the tactical map zoom mode.
+  audience: player
+  availability: *id001
+  bindings:
+  - Tab
   context: In-game
   _provenance:
     source: code/mainloop.cpp
@@ -2130,7 +2144,7 @@ fixed_controls:
   - Ctrl+V
   context: Classic main menu
   _provenance:
-    source: code/init.cpp
+    source: code/ui/uimainmenu.cpp
     guard: null
 - id: fixed:main-menu-credits
   route_id: fixed-main-menu-credits
@@ -2143,7 +2157,7 @@ fixed_controls:
   - Ctrl+Alt+C
   context: Classic main menu
   _provenance:
-    source: code/init.cpp
+    source: code/ui/uimainmenu.cpp
     guard: null
 - id: fixed:skip-credits
   route_id: fixed-skip-credits
@@ -2157,6 +2171,20 @@ fixed_controls:
   context: Credits
   _provenance:
     source: code/egos.cpp
+    guard: null
+- id: fixed:dismiss-mission-restatement
+  route_id: fixed-dismiss-mission-restatement
+  kind: fixed
+  title: Dismiss mission restatement
+  description: Closes the current mission-restatement page without selecting its video button.
+  audience: player
+  availability: *id001
+  bindings:
+  - Space
+  - Escape
+  context: Mission restatement
+  _provenance:
+    source: code/restate.cpp
     guard: null
 - id: fixed:skip-vqa
   route_id: fixed-skip-vqa
@@ -2185,26 +2213,13 @@ fixed_controls:
   _provenance:
     source: code/wdtsel.cpp
     guard: null
-- id: fixed:debug-benchmark-overlay
-  route_id: fixed-debug-benchmark-overlay
-  kind: fixed
-  title: Toggle the benchmark overlay
-  description: Shows or hides the Dear ImGui frame benchmark window drawn over the game and its menus.
-  audience: debug
-  availability: *id002
-  bindings:
-  - F6
-  context: Any game window focused, with Debug_Flag enabled
-  _provenance:
-    source: code/ui/uishell.cpp
-    guard: _DEBUG
 launch_options:
 - id: launch:help
   route_id: help
   kind: launch
   title: Command-line help
-  description: Shows the original game's parameter summary and exits without starting the game.
-  group: startup
+  description: Prints the built-in command-line summary and exits startup.
+  audience: developer
   availability: *id001
   syntax: -?
   _provenance:
@@ -2218,8 +2233,8 @@ launch_options:
   route_id: playtest
   kind: launch
   title: Playtest mode
-  description: Arms the debug keys, which any command-line argument already does.
-  group: debug-build
+  description: Enables the debug playtest flag.
+  audience: debug
   availability: *id002
   syntax: PLAYTEST
   _provenance:
@@ -2229,9 +2244,8 @@ launch_options:
   route_id: from-install
   kind: launch
   title: Installer launch
-  description: Plays the `EVA.VQA` introduction movie before the startup movies, whatever `PlayIntro`
-    says.
-  group: startup
+  description: Marks startup as launched by the installer.
+  audience: developer
   availability: *id001
   syntax: FROMINSTALL
   _provenance:
@@ -2241,8 +2255,9 @@ launch_options:
   route_id: check-map
   kind: launch
   title: Map checking
-  description: Runs a map check every frame, which examines nothing and always passes.
-  group: debug-build
+  description: Runs the map check every frame; the routine it calls has no body and always reports success,
+    so no map is examined.
+  audience: debug
   availability: *id002
   syntax: -CHECKMAP
   _provenance:
@@ -2252,8 +2267,8 @@ launch_options:
   route_id: data-directory
   kind: launch
   title: Game data directory
-  description: Reads the game's data from the directory named, and never writes there.
-  group: files-display
+  description: Reads the game's data from the directory named, which the game never writes to.
+  audience: player
   availability: *id001
   syntax: -DATADIR=<path>
   _provenance:
@@ -2263,9 +2278,9 @@ launch_options:
   route_id: user-directory
   kind: launch
   title: User data directory
-  description: Writes settings, saved games and the other files the game creates into the directory named,
-    and creates the directory when it is missing.
-  group: files-display
+  description: Keeps the settings, saved games and other files the game writes in the directory named,
+    creating it when it is not there.
+  audience: player
   availability: *id001
   syntax: -USERDIR=<path>
   _provenance:
@@ -2275,46 +2290,10 @@ launch_options:
   route_id: spawn
   kind: launch
   title: Client launch
-  description: Plays the match `SPAWN.INI` describes in place of the startup movies and the menu, and
-    exits when the match ends.
-  group: multiplayer
+  description: Launches the game SPAWN.INI describes, in place of the startup movies and the menu.
+  audience: player
   availability: *id001
   syntax: -SPAWN
-  _provenance:
-    source: code/init.cpp
-    guard: null
-- id: launch:capture-map
-  route_id: capture-map
-  kind: launch
-  title: Map capture
-  description: Draws the map named to a PNG picture with the default capture settings, then exits without
-    having shown a window, a console or a dialog.
-  group: map-capture
-  availability: *id001
-  syntax: -CAPTUREMAP=<map>
-  _provenance:
-    source: code/init.cpp
-    guard: null
-- id: launch:capture-output
-  route_id: capture-output
-  kind: launch
-  title: Map capture file
-  description: Names the PNG file a `-CAPTUREMAP=` capture writes, replacing any file already there.
-  group: map-capture
-  availability: *id001
-  syntax: -CAPTUREOUT=<path>
-  _provenance:
-    source: code/init.cpp
-    guard: null
-- id: launch:capture
-  route_id: capture
-  kind: launch
-  title: Map capture description
-  description: Makes the map capture the file describes, then exits without having shown a window, a console
-    or a dialog.
-  group: map-capture
-  availability: *id001
-  syntax: -CAPTURE=<file>
   _provenance:
     source: code/init.cpp
     guard: null
@@ -2322,9 +2301,8 @@ launch_options:
   route_id: tournament-time
   kind: launch
   title: Tournament time limit
-  description: Ends a network match after the number of game minutes given, and decides by score whether
-    this player wins.
-  group: multiplayer
+  description: Sets the tournament time limit.
+  audience: developer
   availability: *id001
   syntax: -TIME=<minutes>
   _provenance:
@@ -2334,8 +2312,8 @@ launch_options:
   route_id: multiplayer-debug
   kind: launch
   title: Internet debug display
-  description: Shows network statistics along the bottom of the screen in any game but a campaign mission.
-  group: multiplayer
+  description: Enables the Internet debug display.
+  audience: debug
   availability: *id001
   syntax: -MPDEBUG
   _provenance:
@@ -2345,8 +2323,8 @@ launch_options:
   route_id: stealth
   kind: launch
   title: Network stealth mode
-  description: Has no effect. It was meant to keep this copy out of other players' LAN game lists.
-  group: multiplayer
+  description: Enables network stealth mode.
+  audience: developer
   availability: *id001
   syntax: -STEALTH
   _provenance:
@@ -2356,9 +2334,8 @@ launch_options:
   route_id: attract
   kind: launch
   title: Attract mode
-  description: Lets any key press end a `-XY` playback before the playback writes its report, and has
-    no other effect.
-  group: startup
+  description: Enables attract mode.
+  audience: developer
   availability: *id001
   syntax: -ATTRACT
   _provenance:
@@ -2368,10 +2345,22 @@ launch_options:
   route_id: resolution
   kind: launch
   title: Resolution
-  description: Sets the screen size, such as `-1280X720`, for a dimension `sun.ini` leaves out.
-  group: files-display
+  description: Sets the initial screen width and height.
+  audience: player
   availability: *id001
   syntax: -<width>X<height>
+  _provenance:
+    source: code/init.cpp
+    guard: null
+- id: launch:height-480
+  route_id: height-480
+  kind: launch
+  title: 480-pixel width
+  description: Sets the initial screen width to 480 pixels and leaves the height alone; the resolution
+    branch claims the argument before the case named after it is reached.
+  audience: player
+  availability: *id001
+  syntax: '-480'
   _provenance:
     source: code/init.cpp
     guard: null
@@ -2379,21 +2368,10 @@ launch_options:
   route_id: windowed
   kind: launch
   title: Windowed mode
-  description: Opens the game in a window for this run, whatever `Fullscreen` says.
-  group: files-display
+  description: Enables windowed mode.
+  audience: player
   availability: *id001
   syntax: -WIN
-  _provenance:
-    source: code/init.cpp
-    guard: null
-- id: launch:multiple-instances
-  route_id: multiple-instances
-  kind: launch
-  title: Multiple copies
-  description: Lets this copy start while another copy of the game is running.
-  group: testing
-  availability: *id001
-  syntax: -MULTIINSTANCE
   _provenance:
     source: code/init.cpp
     guard: null
@@ -2401,9 +2379,10 @@ launch_options:
   route_id: exception-test
   kind: launch
   title: Exception reporting test
-  description: Raises the fault named on purpose, so that crash reporting can be checked without waiting
-    for a real crash.
-  group: testing
+  description: Raises a chosen fault on purpose so that crash reporting can be checked without waiting
+    for a real crash. Accepts av-read, av-write, stack, purecall, terminate, invalidparam, fatal, worker,
+    sectionfault, wndproc, and timer.
+  audience: developer
   availability: *id001
   syntax: -EXCEPTIONTEST=<fault>
   _provenance:
@@ -2413,9 +2392,10 @@ launch_options:
   route_id: desync-test
   kind: launch
   title: Out-of-sync test
-  description: Corrupts this machine's game checksum once, from the frame given, so that the out-of-sync
-    report can be checked without waiting for a real divergence.
-  group: testing
+  description: Corrupts this machine's own game checksum once, on the first frame at or after the one
+    given, so that the out-of-sync report can be checked without waiting for a real divergence. The corruption
+    waits for the checksum comparison to start, so a frame inside the first 256 fires as soon as it does.
+  audience: developer
   availability: *id001
   syntax: -DESYNCTEST=<frame>
   _provenance:
@@ -2425,9 +2405,9 @@ launch_options:
   route_id: seed
   kind: launch
   title: Random seed
-  description: Seeds the random number generator for a campaign mission or skirmish started from the menu,
-    so that it repeats the same random draws each time.
-  group: debug-build
+  description: Selects a custom random seed; the current parser does not advance past the option name
+    and resolves the suffix to zero.
+  audience: debug
   availability: *id002
   syntax: -SEED<number>
   _provenance:
@@ -2437,9 +2417,8 @@ launch_options:
   route_id: monochrome
   kind: launch
   title: Monochrome debug display
-  description: Enables the monochrome debug pages, which the monochrome debug key then switches on and
-    off.
-  group: debug-build
+  description: Enables the monochrome debug display.
+  audience: debug
   availability: *id002
   syntax: -XM
   _provenance:
@@ -2449,8 +2428,8 @@ launch_options:
   route_id: inert
   kind: launch
   title: Inert weapons
-  description: Makes weapons deal no damage, as `Inert=yes` does, in any game but a campaign mission.
-  group: debug-build
+  description: Enables inert weapons so units take no damage.
+  audience: debug
   availability: *id002
   syntax: -XI
   _provenance:
@@ -2459,9 +2438,9 @@ launch_options:
 - id: launch:speed-build
   route_id: speed-build
   kind: launch
-  title: Instant superweapon charge
-  description: Makes a superweapon finish charging one frame after it starts.
-  group: debug-build
+  title: Accelerated timers
+  description: Enables accelerated recharge and construction timers.
+  audience: debug
   availability: *id002
   syntax: -XH
   _provenance:
@@ -2470,9 +2449,9 @@ launch_options:
 - id: launch:record
   route_id: record
   kind: launch
-  title: Game recording
-  description: Records each game to `RECORD.BIN`, campaign missions included.
-  group: debug-build
+  title: Multiplayer recording
+  description: Enables multiplayer recording.
+  audience: debug
   availability: *id002
   syntax: -XX
   _provenance:
@@ -2482,9 +2461,8 @@ launch_options:
   route_id: playback
   kind: launch
   title: Recording playback
-  description: Plays back `RECORD.BIN` in place of the main menu, but the playback writes an out-of-sync
-    report and exits on its first frame.
-  group: debug-build
+  description: Enables multiplayer recording playback.
+  audience: debug
   availability: *id002
   syntax: -XY
   _provenance:
@@ -2494,9 +2472,9 @@ launch_options:
   route_id: console-debug
   kind: launch
   title: Console debug output
-  description: Opens the debug console in a Release build. A Debug build opens it without this option,
-    except during a map capture.
-  group: testing
+  description: Opens the debug output console. Debug builds always open it; this option opens it in release
+    builds.
+  audience: developer
   availability: *id001
   syntax: -XC
   _provenance:
@@ -2506,9 +2484,8 @@ launch_options:
   route_id: event-debug
   kind: launch
   title: Event and packet debug
-  description: Writes the orders packed into each outgoing network packet, and each player's departure,
-    to the debug log.
-  group: debug-build
+  description: Enables event and packet debug output.
+  audience: debug
   availability: *id002
   syntax: -XP
   _provenance:
@@ -2518,8 +2495,8 @@ launch_options:
   route_id: quiet
   kind: launch
   title: Quiet mode
-  description: Mutes music, sound effects and EVA speech.
-  group: testing
+  description: Enables quiet mode.
+  audience: developer
   availability: *id001
   syntax: -XQ
   _provenance:

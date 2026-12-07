@@ -7,4 +7,6 @@ when_omitted:
   value: "no"
 ---
 
-Civilian evacuation is tracked the same way whatever this key says. [`Civilian`](/keys/civilian/) covers which passengers count as evacuated civilians.
+The assignment is read from the scenario's `[Basic]` section and the result is discarded on the spot: it is stored nowhere, and the scenario has no member for it to be stored in. The map editor goes further and deletes the entry from any scenario it writes back out, so a map that carries one loses it at the next save.
+
+No gameplay path reads it.

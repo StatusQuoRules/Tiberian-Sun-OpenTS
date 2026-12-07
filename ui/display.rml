@@ -1,29 +1,21 @@
-<!--
-	*************************************************************************
-	                              O P E N  T S
-	*************************************************************************
-	SPDX-License-Identifier: GPL-3.0-or-later
-	Copyright 2026 OpenTS contributors
-
-	See LICENSE.md for applicable additional terms and warranty disclaimers.
--->
 <rml>
 <head>
 	<title>Display options</title>
-	<link type="text/template" href="dialog.rml"/>
+	<link type="text/rcss" href="optionsbase.rcss"/>
 	<link type="text/rcss" href="display.rcss"/>
+	<link type="text/rcss" href="nod-theme.rcss"/>
 </head>
-<body template="dialog" data-model="display">
-	<p class="heading" id="title">Display Options:</p>
-	<p class="heading" id="modes-label">Resolution Modes</p>
-	<div id="modes" class="list"><div class="rows">
-		<div class="item" data-for="mode : modes" data-class-selected="it_index == selected" data-event-click="queue('select', it_index)">{{mode.label}}</div>
-	</div></div>
-	<label class="check" id="switch-stretch"><input type="checkbox" id="stretch" data-attrif-checked="stretch" data-event-click="queue('stretch', stretch ? 0 : 1)"/>Stretch movies to fit resolution</label>
-	<label class="check" id="switch-system-cursor"><input type="checkbox" id="system-cursor" data-attrif-checked="systemcursor" data-event-click="queue('systemcursor', systemcursor ? 0 : 1)"/>Use the system mouse pointer</label>
-	<div id="buttons">
-		<button id="ok" data-event-click="queue('ok')">[[TXT_OK]]</button>
-		<button id="cancel" data-event-click="queue('cancel')">[[TXT_CANCEL]]</button>
+<body class="nod-menu" data-model="display" data-event-keydown="key()">
+	<div id="dialog" class="panel">
+		<div class="caption" id="title">Display Options:</div>
+		<div class="caption" id="reslabel">Resolution Modes</div>
+		<div id="reslist" class="list">
+			<div class="row" data-for="mode : modes" data-class-picked="it_index == selected" data-event-click="pick(it_index)">{{ mode.label }}</div>
+		</div>
+		<div class="check" id="stretch" data-class-ticked="stretch" data-event-click="toggle()">Stretch movies to fit resolution</div>
+		<div class="check" id="fullscreen" data-class-ticked="fullscreen" data-event-click="togglefull()">Full screen</div>
+		<div class="button" id="ok" data-event-click="press('accept')">[[TXT_OK]]</div>
+		<div class="button" id="cancel" data-event-click="press('cancel')">[[TXT_CANCEL]]</div>
 	</div>
 </body>
 </rml>

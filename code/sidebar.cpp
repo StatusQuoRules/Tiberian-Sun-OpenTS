@@ -72,6 +72,7 @@
  *   SidebarClass::Zoom_Mode_Control -- Handles the zoom mode toggle operation.                *
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
+#include "_keyboar.h"
 #include "always.h"
 
 #include "sidebar.h"
@@ -84,10 +85,10 @@
 #include "_rules.h"
 #include "_surface.h"
 #include "_tooltip.h"
-#include "_ui.h"
 #include "bench.h"
 #include "building.h"
 #include "builtype.h"
+#include "cctooltip.h"
 #include "conquer.h"
 #include "convert.h"
 #include "data.h"
@@ -115,10 +116,8 @@
 #include "suprtype.h"
 #include "surface.h"
 #include "techtype.h"
-#include "ui/uishell.h"
-#include "uitooltip.h"
-#include "utf8.h"
 #include "voc.h"
+#include "utf8.h"
 #include "vox.h"
 
 #include "bench.hh"
@@ -126,7 +125,6 @@
 
 #include <algorithm>
 #include <compare>
-#include <format>
 
 ShapeSet const * SidebarClass::SidebarShape = NULL;
 ShapeSet const * SidebarClass::SidebarMiddleShape = NULL;
@@ -485,6 +483,17 @@ void SidebarClass::Init_IO(void)
 
 		Reposition_Sidebar();
 
+		// A taller strip can show earlier entries without scrolling.
+		int const visible_rows = Max_Visible();
+		for (StripClass & column : Column) {
+			int const last_top = std::max(0, column.BuildableCount - visible_rows);
+			column.TopIndex = std::clamp(column.TopIndex, 0, last_top);
+			column.Scroller = 0;
+			column.IsScrolling = false;
+			column.Slid = 0;
+			column.LastSlid = 0;
+		}
+
 		/*
 		**	If a game was loaded & the sidebar was enabled, pop it up now
 		*/
@@ -840,10 +849,6 @@ bool SidebarClass::Add(RTTIType type, int id)
  *=============================================================================================*/
 bool SidebarClass::Scroll(bool up, int column)
 {
-	if (UIShell.Screen_Shown()) {
-		return(false);
-	}
-
 	if (column == -1) {
 		bool scr = false;
 		if (Column[0].Scroll(up)) {
@@ -1054,6 +1059,15 @@ void SidebarClass::Blit_Sidebar(bool complete)
 }
 
 
+void SidebarClass::Update_Production_Strips(KeyNumType input)
+{
+	if (!Debug_Map) {
+		Column[0].AI(input);
+		Column[1].AI(input);
+	}
+}
+
+
 /***********************************************************************************************
  * SidebarClass::AI -- Handles player clicking on sidebar area.                                *
  *                                                                                             *
@@ -1078,16 +1092,11 @@ void SidebarClass::Blit_Sidebar(bool complete)
  *=============================================================================================*/
 void SidebarClass::AI(KeyNumType & input, Point2D const & xy)
 {
-	Point2D xy_rel = xy - Point2D(480, 0);
-
 	if (!Debug_Map) {
 		Activate(1);	// Force the sidebar always on in Win95 mode
 	}
 
-	if (!Debug_Map) {
-		Column[0].AI(input, xy_rel);
-		Column[1].AI(input, xy_rel);
-	}
+	Update_Production_Strips(input);
 
 	if (IsSidebarActive) {
 
@@ -1605,7 +1614,6 @@ void SidebarClass::StripClass::Flag_To_Redraw(void)
  *                                                                                             *
  * INPUT:   input -- The player input code.                                                    *
  *                                                                                             *
- *          x,y   -- Mouse coordinate to use.                                                  *
  *                                                                                             *
  * OUTPUT:  bool; Did the AI detect that it will need a rendering change? If this routine      *
  *                returns true, then the Draw_It function should be called at the              *
@@ -1615,9 +1623,8 @@ void SidebarClass::StripClass::Flag_To_Redraw(void)
  *                                                                                             *
  * HISTORY:                                                                                    *
  *   12/31/1994 JLB : Created.                                                                 *
- *   12/31/1994 JLB : Uses mouse coordinate parameters.                                        *
  *=============================================================================================*/
-bool SidebarClass::StripClass::AI(KeyNumType & input, Point2D const & xy)
+bool SidebarClass::StripClass::AI(KeyNumType input)
 {
 	KeyNumType key = KeyNumType(input & ~KN_UNK);
 	bool redraw = false;
@@ -1799,22 +1806,14 @@ bool SidebarClass::StripClass::AI(KeyNumType & input, Point2D const & xy)
 /// <returns>Returns with a pointer to the help text, or NULL if that slot is empty.</returns>
 char const * SidebarClass::StripClass::Help_Text(int id)
 {
-	static std::string text = "";
+	static char _buffer[84];
 
 	int i = id + TopIndex;
 
 	if (GameActive) {
 		if (i < BuildableCount) {
 			if (Buildables[i].BuildableType == RTTI_SPECIAL) {
-				auto superweapon = SuperWeaponTypes[Buildables[i].BuildableID];
-
-				if (superweapon->Description.empty()) {
-					return(superweapon->Full_Name());
-				}
-
-				std::string_view fullName = superweapon->Full_Name();
-				text = std::vformat(Fetch_String(TXT_SUPERWEAPON_TOOLTIP), std::make_format_args(fullName, superweapon->Description));
-				return(text.c_str());
+				return(SuperWeaponTypes[Buildables[i].BuildableID]->Full_Name());
 			}
 
 			TechnoTypeClass const * choice = Fetch_Techno_Type(Buildables[i].BuildableType, Buildables[i].BuildableID);
@@ -1822,16 +1821,13 @@ char const * SidebarClass::StripClass::Help_Text(int id)
 				return(NULL);
 			}
 
-			std::string_view fullName = choice->Full_Name();
-			int cost = choice->Cost_Of(PlayerPtr);
-
-			if (choice->Description.empty()) {
-				text = std::vformat(Fetch_String(TXT_MONEY_FORMAT_1), std::make_format_args(fullName, cost));
+			if (Map.IsCameoText) {
+				sprintf(_buffer, Fetch_String(TXT_MONEY_FORMAT_1), choice->Cost_Of(PlayerPtr));
 			} else {
-				text = std::vformat(Fetch_String(TXT_MONEY_FORMAT_2), std::make_format_args(fullName, cost, choice->Description));
+				sprintf(_buffer, Fetch_String(TXT_MONEY_FORMAT_2), choice->Full_Name(), choice->Cost_Of(PlayerPtr));
 			}
 
-			return(text.c_str());
+			return(_buffer);
 		}
 	}
 
@@ -2124,7 +2120,7 @@ bool SidebarClass::StripClass::Recalc(void)
 		TechnoTypeClass const * tech = Fetch_Techno_Type(Buildables[index].BuildableType, Buildables[index].BuildableID);
 		if (tech != NULL) {
 			BuildingClass const * who = tech->Who_Can_Build_Me(true, false, false, PlayerPtr);
-			ok = who != NULL && who->House->Can_Build(tech, !Rule->IsRecheckPrerequisites, true);
+			ok = who != NULL && who->House->Can_Build(tech, true, true);
 		} else {
 			if ((unsigned)Buildables[index].BuildableID < (unsigned)PlayerPtr->SuperWeapon.Count()) {
 				ok = PlayerPtr->SuperWeapon[Buildables[index].BuildableID]->Is_Present();
@@ -2134,16 +2130,6 @@ bool SidebarClass::StripClass::Recalc(void)
 		}
 
 		if (!ok) {
-			// This sweep runs for the local player alone, so the abandon travels as an event.
-			if (Rule->IsRecheckPrerequisites && tech != NULL) {
-				FactoryClass * fptr = PlayerPtr->Fetch_Factory(Buildables[index].BuildableType);
-				int pending = (fptr != NULL) ? fptr->Total(tech) : 0;
-				if (pending > 0) {
-					OutList.push_back(EventClass(PlayerPtr->HeapID, EventClass::ABANDON_COUNT,
-							Buildables[index].BuildableType, Buildables[index].BuildableID, pending));
-				}
-			}
-
 			for (int i = 0; i < max_visible; i++) {
 				if (unshifted[i] == Buildables[index]) {
 					unshifted[i] = BuildType(0, RTTI_NONE);
@@ -2325,6 +2311,9 @@ void SidebarClass::StripClass::SelectClass::Set_Owner(StripClass & strip, int in
  *   01/19/1995 JLB : Created.                                                                 *
  *   10/09/1996 JLB : Sonar pulse converted to regular event type.                             *
  *=============================================================================================*/
+// How many items a Shift+left-click on a unit, infantry or aircraft cameo queues.
+static int const SIDEBAR_SHIFT_BUILD_COUNT = 5;
+
 int SidebarClass::StripClass::SelectClass::Action(unsigned flags, KeyNumType & key)
 {
 	if (Strip == NULL) {
@@ -2396,6 +2385,38 @@ int SidebarClass::StripClass::SelectClass::Action(unsigned flags, KeyNumType & k
 			if (flags & LEFTUP) {
 				flags &= ~LEFTUP;
 			}
+
+			bool const ctrl_down = Keyboard != NULL && Keyboard->Down(KeyNumType(VK_CONTROL));
+			bool const shift_down = Keyboard != NULL && Keyboard->Down(KeyNumType(VK_SHIFT));
+
+			/*
+			**	Ctrl with either button cancels every queued and in-progress item of this
+			**	type at once, refunding as repeated right-click cancels would.
+			*/
+			if (ctrl_down && (flags & (LEFTPRESS|RIGHTPRESS))) {
+				FactoryClass * fptr = PlayerPtr->Fetch_Factory(otype);
+				int const pending = (fptr != NULL) ? fptr->Total(choice) : 0;
+				if (pending > 0) {
+					if (Map.PendingObjectPtr && Dynamic_Cast<TechnoClass *>(Map.PendingObjectPtr)
+							&& ((TechnoClass *)Map.PendingObjectPtr)->Techno_Type_Class() == choice) {
+						Map.PendingObjectPtr = NULL;
+						Map.PendingObject = NULL;
+						Map.PendingHouse = HOUSE_NONE;
+						Map.Set_Cursor_Shape(NULL);
+					}
+					Speak(VOX_CANCELED);
+					for (int n = 0; n < pending; n++) {
+						OutList.push_back(EventClass(PlayerPtr->HeapID, EventClass::ABANDON, otype, oid));
+					}
+				}
+				flags &= ~(LEFTPRESS|RIGHTPRESS);
+			}
+
+			/*
+			**	Shift with a left click on a unit, infantry or aircraft cameo queues several at
+			**	once, sent as that many ordinary production events.
+			*/
+			int const produce_count = (shift_down && otype != RTTI_BUILDINGTYPE) ? SIDEBAR_SHIFT_BUILD_COUNT : 1;
 
 			/*
 			**	A right mouse button signals "cancel".
@@ -2494,7 +2515,9 @@ int SidebarClass::StripClass::SelectClass::Action(unsigned flags, KeyNumType & k
 						} else {
 							Speak(VOX_BUILDING);
 						}
-						OutList.push_back(EventClass(PlayerPtr->HeapID, EventClass::PRODUCE, otype, oid));
+						for (int count = 0; count < produce_count; count++) {
+							OutList.push_back(EventClass(PlayerPtr->HeapID, EventClass::PRODUCE, otype, oid));
+						}
 					}
 
 				} else {
@@ -2527,7 +2550,9 @@ int SidebarClass::StripClass::SelectClass::Action(unsigned flags, KeyNumType & k
 						produce = true;
 					}
 					if (produce) {
-						OutList.push_back(EventClass(PlayerPtr->HeapID, EventClass::PRODUCE, otype, oid));
+						for (int count = 0; count < produce_count; count++) {
+							OutList.push_back(EventClass(PlayerPtr->HeapID, EventClass::PRODUCE, otype, oid));
+						}
 					}
 				}
 			}
@@ -2676,6 +2701,46 @@ bool SidebarClass::StripClass::Abandon_Production(FactoryClass const * factory)
 		IsBuilding = false;
 	}
 	return(abandon);
+}
+
+
+/***********************************************************************************************
+ * SidebarClass::Zoom_Mode_Control -- Handles the zoom mode toggle operation.                  *
+ *                                                                                             *
+ *    This is the function that is called when the map button is pressed. It will toggle       *
+ *    between the different modes that the radar map can assume.                               *
+ *                                                                                             *
+ * INPUT:   none                                                                               *
+ *                                                                                             *
+ * OUTPUT:  none                                                                               *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   07/31/1996 JLB : Created.                                                                 *
+ *=============================================================================================*/
+void SidebarClass::Zoom_Mode_Control(void)
+{
+	/*
+	**	If radar is active, cycle as follows:
+	**	Zoomed => not zoomed
+	**	not zoomed => player status (multiplayer only)
+	**	player status => radar spying readout
+	**	radar spying readout => zoomed
+	*/
+	if (Session.Type!=GAME_NORMAL) {
+		if (Is_Radar_Existing()) {
+			if (Is_Player_Names()) {
+				Radar_Activate(1);
+				return;
+			}
+		} else if (Is_Player_Names()) {
+			Radar_Activate(0);
+			return;
+		}
+
+		Radar_Activate(2);
+	}
 }
 
 

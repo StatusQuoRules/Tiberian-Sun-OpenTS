@@ -8,6 +8,8 @@
  ******************************************************************************/
 
 
+#include "always.h"
+
 #include "spawnerconfig.h"
 
 #include "crc.h"
@@ -25,11 +27,17 @@
 
 namespace {
 
-// The match's options, which also describe this machine's own seat.
+/*
+ * The section holding the match's settings. It describes the machine reading the file as
+ * well, so the first seat is read from here.
+ */
 char const * const SETTINGS = "Settings";
 
 
-/// <summary>Reads a string entry, or the fallback when it is empty.</summary>
+/// <summary>
+/// Reads a string entry.
+/// </summary>
+/// <returns>The value written, or the fallback.</returns>
 std::string Read_Text(INIClass const & ini, char const * section, char const * entry, std::string const & fallback)
 {
 	std::string text = ini.Get_String(section, entry);
@@ -57,13 +65,11 @@ int Read_Slot_Int(INIClass const & ini, char const * section, int slot, int fall
 }
 
 
-std::string Seat_Section(int position)
-{
-	return(position == 0 ? SETTINGS : "Other" + std::to_string(position));
-}
-
-
-/// <summary>Is this a dotted IPv4 address other than 0.0.0.0?</summary>
+/// <summary>
+/// Checks a dotted address, so a seat naming no real machine is refused with every other
+/// fault. The game's own resolver cannot be reached from here.
+/// </summary>
+/// <returns>bool; Is this four numbers between 0 and 255?</returns>
 bool Is_Address(std::string const & text)
 {
 	unsigned quad[4] = {};
@@ -121,10 +127,9 @@ void SpawnerConfigClass::Read_Slots(INIClass const & ini)
 	std::array<SlotType, SLOT_COUNT> staging;
 
 	for (int index = 0; index < SLOT_COUNT; index++) {
-		std::string section = Seat_Section(index);
+		std::string section = index == 0 ? SETTINGS : "Other" + std::to_string(index);
 
 		SlotType & slot = staging[index];
-		slot.FilePosition = index;
 		if (ini.Section_Present(section.c_str())) {
 			slot.Occupancy = OccupancyType::Human;
 			// A seat is judged and ordered by the name the game keeps, the same on every machine.
@@ -141,8 +146,10 @@ void SpawnerConfigClass::Read_Slots(INIClass const & ini)
 		}
 	}
 
-	// Sorting by color makes a seat's index the house it becomes. Each machine writes itself
-	// first, so a name breaks a color tie rather than file order.
+	/*
+	 * Sorting by color makes a seat's index the house it becomes. Every machine writes its
+	 * own file with itself first, so a name breaks a color tie rather than file order.
+	 */
 	std::vector<int> humans;
 	std::vector<int> rest;
 	for (int index = 0; index < SLOT_COUNT; index++) {
@@ -166,7 +173,9 @@ void SpawnerConfigClass::Read_Slots(INIClass const & ini)
 		Slots[filled++] = staging[index];
 	}
 
-	// A seat no section claimed is a computer player, up to AIPlayers of them.
+	/*
+	 * A seat no section claimed is a computer player, and the options say how many of those play.
+	 */
 	for (int index : rest) {
 		SlotType & slot = Slots[filled];
 		slot = staging[index];
@@ -174,7 +183,9 @@ void SpawnerConfigClass::Read_Slots(INIClass const & ini)
 		filled++;
 	}
 
-	// The alliance sections name seats in sorted order, so they are read after the sort.
+	/*
+	 * The alliance sections name seats by the sorted order, so they are read after the sort.
+	 */
 	static char const * const _ordinals[SLOT_COUNT] = {
 		"HouseAllyOne", "HouseAllyTwo", "HouseAllyThree", "HouseAllyFour",
 		"HouseAllyFive", "HouseAllySix", "HouseAllySeven", "HouseAllyEight"
@@ -187,7 +198,9 @@ void SpawnerConfigClass::Read_Slots(INIClass const & ini)
 		slot.IsSpectator = ini.Get_Bool("IsSpectator", entry.c_str(), false);
 		slot.StartingPosition = Read_Slot_Int(ini, "SpawnLocations", index, -1);
 
-		// A start position out of range is left to the game, like no position at all.
+		/*
+		 * A start position outside the map's range is left to the game, as no position at all is.
+		 */
 		if (slot.StartingPosition < -1 || slot.StartingPosition >= SLOT_COUNT) {
 			slot.StartingPosition = -1;
 		}
@@ -263,7 +276,6 @@ int SpawnerConfigClass::Session_Identity_CRC(void) const
 	crc(Firestorm);
 	crc(AttackNeutralUnits);
 	crc(ScrapMetal);
-	crc(SharedControl);
 	crc(CoachMode);
 	crc(PlayMoviesInMultiplayer);
 
@@ -302,7 +314,9 @@ int SpawnerConfigClass::Playable_Handicap(int asked)
 	if (asked < 0) {
 		return(-1);
 	}
-	// The rules' hardest table makes the easiest opponent, so an easier request lands there.
+	/*
+	 * The rules' hardest table makes the easiest opponent, so an easier request lands there.
+	 */
 	if (asked > DIFF_HARD) {
 		return(DIFF_HARD);
 	}
@@ -318,46 +332,66 @@ int SpawnerConfigClass::Playable_Handicap(int asked)
 /// <returns>bool; Can the game this file describes be played?</returns>
 bool SpawnerConfigClass::Is_Playable(int countries, int colors, std::string & fault) const
 {
-	// A resumed network match is seated from the file, so the same rules hold.
+	/*
+	 * A resumed match against other machines is seated from the file like any other, so the same
+	 * rules hold for it.
+	 */
 	LaunchType kind = Launch_Type();
 	bool multiplayer = kind == LaunchType::Multiplayer ||
 		(kind == LaunchType::Resume && HumanCount > 1);
 
 	if (kind != LaunchType::Campaign && HumanCount == 0) {
-		return(Fault(fault, "SPAWN.INI has no [Settings] or [OtherN] section."));
+		return(Fault(fault, "The file seats nobody at this machine."));
 	}
 
 	if (AIDifficulty < 0 || AIDifficulty >= DIFF_COUNT) {
-		return(Fault(fault, "SPAWN.INI: AIDifficulty=%d is outside 0 to %d.",
-			AIDifficulty, DIFF_COUNT - 1));
+		return(Fault(fault, "The file plays the computer at difficulty %d, and there are %d.",
+			AIDifficulty, DIFF_COUNT));
 	}
 
 	int free_seats = SLOT_COUNT - HumanCount;
 	if (AIPlayers < 0 || AIPlayers > free_seats) {
-		return(Fault(fault, "SPAWN.INI: AIPlayers=%d is outside 0 to %d, the free seats.",
+		return(Fault(fault, "The file asks for %d computer players, and %d seats are left.",
 			AIPlayers, free_seats));
 	}
 
-	// These reach the network as 16-bit values. A version 2 tunnel numbers machines across the
-	// whole signed 16-bit range, so about half of its numbers arrive negative.
+	/*
+	 * Somebody has to play: a match of watchers alone has nothing to watch. A resume is left to
+	 * the save, which carries the players.
+	 */
+	if (kind != LaunchType::Campaign && kind != LaunchType::Resume && AIPlayers == 0) {
+		bool plays = false;
+		for (SlotType const & slot : Slots) {
+			plays = plays || (slot.Occupancy == OccupancyType::Human && !slot.IsSpectator);
+		}
+		if (!plays) {
+			return(Fault(fault, "The file seats nobody who plays: every seat watches and no computer plays."));
+		}
+	}
+
+	/*
+	 * These reach the network as sixteen bit values, so a wider number would be truncated
+	 * without a word. A version 2 tunnel hands out its numbers from the whole signed sixteen
+	 * bit range and the client writes them as they come, so about half arrive negative.
+	 */
 	if (multiplayer) {
 		if (TunnelPort != 0) {
 			if (TunnelPort < 1 || TunnelPort > 65535) {
-				return(Fault(fault, "SPAWN.INI: [Tunnel] Port=%d is outside 0 to 65535.",
+				return(Fault(fault, "The tunnel is reached on port %d, which names no machine.",
 					TunnelPort));
 			}
 
 			if (!Is_Address(TunnelAddress)) {
-				return(Fault(fault, "SPAWN.INI: [Tunnel] Ip=%s is not a usable IPv4 address.",
+				return(Fault(fault, "The tunnel is reached at %s, which names no machine.",
 					TunnelAddress.c_str()));
 			}
 
 			if (!Is_Tunnel_Number(TunnelId)) {
-				return(Fault(fault, "SPAWN.INI: with a tunnel, [Settings] Port=%d must be nonzero and within -65535 to 65535.",
+				return(Fault(fault, "The tunnel knows this machine as %d, which is not a tunnel number.",
 					TunnelId));
 			}
 		} else if (ListenPort < 1 || ListenPort > 65535) {
-			return(Fault(fault, "SPAWN.INI: [Settings] Port=%d is outside 1 to 65535.", ListenPort));
+			return(Fault(fault, "This machine listens on port %d, which is not a port.", ListenPort));
 		}
 	}
 
@@ -369,51 +403,38 @@ bool SpawnerConfigClass::Is_Playable(int countries, int colors, std::string & fa
 
 		bool human = slot.Occupancy == OccupancyType::Human;
 
-		std::string section = Seat_Section(slot.FilePosition);
-		int entry = slot.FilePosition + 1;
-
 		// A computer seat may leave its country and color to the game; a person's seat names both.
 		if ((human || slot.Country != -1) && (slot.Country < 0 || slot.Country >= countries)) {
-			if (human) {
-				return(Fault(fault, "SPAWN.INI: [%s] Side=%d, but the rules have %d countries, numbered from 0.",
-					section.c_str(), slot.Country, countries));
-			}
-			return(Fault(fault, "SPAWN.INI: [HouseCountries] Multi%d=%d, but the rules have %d countries, numbered from 0. Use -1 to let the game pick.",
-				entry, slot.Country, countries));
+			return(Fault(fault, "Seat %d is given country %d, and there are %d to choose from.",
+				index + 1, slot.Country, countries));
 		}
 
 		// A computer seat may leave its color to the game; only a color the rules lack refuses.
 		if ((human || slot.Color != -1) && (slot.Color < 0 || slot.Color >= colors)) {
-			if (human) {
-				return(Fault(fault, "SPAWN.INI: [%s] Color=%d, but the rules have %d colors, numbered from 0.",
-					section.c_str(), slot.Color, colors));
-			}
-			return(Fault(fault, "SPAWN.INI: [HouseColors] Multi%d=%d, but the rules have %d colors, numbered from 0. Use -1 to let the game pick.",
-				entry, slot.Color, colors));
+			return(Fault(fault, "Seat %d is given color %d, and there are %d to choose from.",
+				index + 1, slot.Color, colors));
 		}
 
 		if (slot.Handicap < -1 || slot.Handicap > 6) {
-			return(Fault(fault, "SPAWN.INI: [HouseHandicaps] Multi%d=%d is outside -1 to 6.",
-				entry, slot.Handicap));
+			return(Fault(fault, "Seat %d is given difficulty %d, which names none.",
+				index + 1, slot.Handicap));
 		}
 
 		for (int ally : slot.Alliances) {
-			if (ally < -1 || ally >= SLOT_COUNT) {
-				return(Fault(fault, "SPAWN.INI: [Multi%d_Alliances] names seat %d, outside 0 to %d.",
-					index + 1, ally, SLOT_COUNT - 1));
-			}
-			if (ally >= 0 && Slots[ally].Occupancy == OccupancyType::Empty) {
-				return(Fault(fault, "SPAWN.INI: [Multi%d_Alliances] names empty seat %d.",
-					index + 1, ally));
+			if (ally < -1 || ally >= SLOT_COUNT ||
+				(ally >= 0 && Slots[ally].Occupancy == OccupancyType::Empty)) {
+				return(Fault(fault, "Seat %d is allied to seat %d, which the match does not hold.",
+					index + 1, ally + 1));
 			}
 		}
 
-		// The client's seat order cannot be rebuilt when two people share a name or a color, so
-		// they would swap start positions and alliances.
+		/*
+		 * The client keys a seat by an order no other machine can rebuild, so two people sharing a
+		 * name or a color would take each other's start position and alliances.
+		 */
 		if (human && multiplayer) {
 			if (slot.Name.empty()) {
-				return(Fault(fault, "SPAWN.INI: [%s] needs a Name in a network game.",
-					section.c_str()));
+				return(Fault(fault, "Seat %d is played by somebody the file does not name.", index + 1));
 			}
 
 			for (int other = 0; other < index; other++) {
@@ -421,34 +442,35 @@ bool SpawnerConfigClass::Is_Playable(int countries, int colors, std::string & fa
 					continue;
 				}
 
-				std::string other_section = Seat_Section(Slots[other].FilePosition);
-
 				if (_stricmp(Slots[other].Name.c_str(), slot.Name.c_str()) == 0) {
-					return(Fault(fault, "SPAWN.INI: [%s] and [%s] have the same Name, %s.",
-						other_section.c_str(), section.c_str(), slot.Name.c_str()));
+					return(Fault(fault, "Seats %d and %d are both played by %s.",
+						other + 1, index + 1, slot.Name.c_str()));
 				}
 
 				if (Slots[other].Color == slot.Color) {
-					return(Fault(fault, "SPAWN.INI: [%s] and [%s] have the same Color, %d.",
-						other_section.c_str(), section.c_str(), slot.Color));
+					return(Fault(fault, "Seats %d and %d are both given color %d.",
+						other + 1, index + 1, slot.Color));
 				}
 			}
 
-			// Through a tunnel the port carries the tunnel number, so every other seat needs one.
+			/*
+			 * Through a tunnel the port carries the tunnel number, so every seat but this one needs
+			 * it either way.
+			 */
 			if (index != LocalSlot) {
 				if (TunnelPort != 0 && !Is_Tunnel_Number(slot.Port)) {
-					return(Fault(fault, "SPAWN.INI: with a tunnel, [%s] Port=%d must be nonzero and within -65535 to 65535.",
-						section.c_str(), slot.Port));
+					return(Fault(fault, "The tunnel knows seat %d as %d, which is not a tunnel number.",
+						index + 1, slot.Port));
 				}
 
 				if (TunnelPort == 0 && (slot.Port < 1 || slot.Port > 65535)) {
-					return(Fault(fault, "SPAWN.INI: [%s] Port=%d is outside 1 to 65535.",
-						section.c_str(), slot.Port));
+					return(Fault(fault, "Seat %d is reached on port %d, which names no machine.",
+						index + 1, slot.Port));
 				}
 
 				if (TunnelPort == 0 && !Is_Address(slot.Address)) {
-					return(Fault(fault, "SPAWN.INI: [%s] Ip=%s is not a usable IPv4 address.",
-						section.c_str(), slot.Address.c_str()));
+					return(Fault(fault, "Seat %d is reached at %s, which names no machine.",
+						index + 1, slot.Address.c_str()));
 				}
 			}
 		}
@@ -467,18 +489,25 @@ void SpawnerConfigClass::Read_INI(INIClass const & ini)
 	IsCampaign = ini.Get_Bool(SETTINGS, "IsSinglePlayer", IsCampaign);
 	IsHost = ini.Get_Bool(SETTINGS, "Host", IsHost);
 	CampaignID = ini.Get_Int(SETTINGS, "CampaignID", CampaignID);
+	Tournament = ini.Get_Int(SETTINGS, "Tournament", Tournament);
+	GameID = ini.Get_Int(SETTINGS, "GameID", GameID);
 
 	ScenarioName = Read_Text(ini, SETTINGS, "Scenario", ScenarioName);
 	MapName = Read_Text(ini, SETTINGS, "UIMapName", MapName);
 
 	LoadSaveGame = ini.Get_Bool(SETTINGS, "LoadSaveGame", LoadSaveGame);
 
-	// Saves are opened by name in the saved-games folder, so a path is cut to its last part.
+	/*
+	 * A saved game is opened by name in the game's own folder, so a name written with a path is
+	 * reduced to its last element.
+	 */
 	SaveGameName = std::filesystem::path(Read_Text(ini, SETTINGS, "SaveGameName", SaveGameName)).filename().string();
 
 	AutoSaveInterval = ini.Get_Int(SETTINGS, "AutoSaveGame", AutoSaveInterval);
 
-	// The client counts automatic saves from one; the game counts from zero.
+	/*
+	 * The client counts its automatic saves from one, while the game numbers them from zero.
+	 */
 	NextCampaignAutoSave = ini.Get_Int(SETTINGS, "NextSPAutoSaveId", 1) - 1;
 	NextSkirmishAutoSave = ini.Get_Int(SETTINGS, "NextSkirmishAutoSaveId", 1) - 1;
 
@@ -504,7 +533,10 @@ void SpawnerConfigClass::Read_INI(INIClass const & ini)
 	CampaignDifficulty = ini.Get_Int(SETTINGS, "DifficultyModeHuman", CampaignDifficulty);
 	CampaignCDifficulty = ini.Get_Int(SETTINGS, "DifficultyModeComputer", CampaignCDifficulty);
 
-	// One key serves twice: the port the game listens on, and this machine's tunnel number.
+	/*
+	 * One key serves twice: the game listens on this port, and a tunnel names the machine by it.
+	 * Absent, the tunnel number is zero and the listen port keeps its default.
+	 */
 	TunnelId = ini.Get_Int(SETTINGS, "Port", TunnelId);
 	ListenPort = ini.Get_Int(SETTINGS, "Port", ListenPort);
 	TunnelAddress = Read_Text(ini, "Tunnel", "Ip", TunnelAddress);
@@ -515,19 +547,15 @@ void SpawnerConfigClass::Read_INI(INIClass const & ini)
 
 	QuickMatch = ini.Get_Bool(SETTINGS, "QuickMatch", QuickMatch);
 	SkipScoreScreen = ini.Get_Bool(SETTINGS, "SkipScoreScreen", SkipScoreScreen);
+	WriteStatistics = ini.Get_Bool(SETTINGS, "WriteStatistics", WriteStatistics);
 	AINamesByDifficulty = ini.Get_Bool(SETTINGS, "DifficultyBasedAINames", AINamesByDifficulty);
 	CoachMode = ini.Get_Bool(SETTINGS, "CoachMode", CoachMode);
 	AutoSurrender = ini.Get_Bool(SETTINGS, "AutoSurrender", AutoSurrender);
 	AttackNeutralUnits = ini.Get_Bool(SETTINGS, "AttackNeutralUnits", AttackNeutralUnits);
 	ScrapMetal = ini.Get_Bool(SETTINGS, "ScrapMetal", ScrapMetal);
-	SharedControl = ini.Get_Bool(SETTINGS, "SharedControl", SharedControl);
 	PlayMoviesInMultiplayer = ini.Get_Bool(SETTINGS, "PlayMoviesInMultiplayer", PlayMoviesInMultiplayer);
 	CustomLoadScreen = Read_Text(ini, SETTINGS, "CustomLoadScreen", CustomLoadScreen);
 	DifficultyName = Read_Text(ini, SETTINGS, "DifficultyName", DifficultyName);
-
-	WriteStatistics = ini.Get_Bool(SETTINGS, "WriteStatistics", WriteStatistics);
-	GameID = ini.Get_Int(SETTINGS, "GameID", GameID);
-	MapHash = Read_Text(ini, SETTINGS, "MapHash", MapHash);
 
 	std::string position = Read_Text(ini, SETTINGS, "CustomLoadScreenPos", "");
 	if (!position.empty()) {

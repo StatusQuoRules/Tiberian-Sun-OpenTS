@@ -20,8 +20,24 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
 add_subdirectory(bgfx.cmake)
 
-# These libraries support the disabled texture tools and are not linked into OpenTS.
-set_target_properties(bimg_decode bimg_encode PROPERTIES EXCLUDE_FROM_ALL TRUE)
+# bgfx compiles its Apple sources as Objective-C++ by putting -ObjC++ into CMAKE_CXX_FLAGS,
+# which it skips under the Xcode generator in favour of a per-source language it names on
+# two files. Its Metal sources are not among the two, so they are named here; without this
+# the Xcode generated project fails on the Objective-C syntax in video_mtl.cpp.
+if(APPLE AND XCODE)
+    set_source_files_properties(
+        "${CMAKE_CURRENT_SOURCE_DIR}/bgfx.cmake/bgfx/src/renderer_mtl.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/bgfx.cmake/bgfx/src/video_mtl.cpp"
+        TARGET_DIRECTORY bgfx
+        PROPERTIES
+            LANGUAGE OBJCXX
+            XCODE_EXPLICIT_FILE_TYPE sourcecode.cpp.objcpp
+    )
+endif()
+
+# The encoder supports the disabled texture tools and is not linked into OpenTS. The decoder
+# reads the PNG and TGA files the UI documents reference, so it is built with everything else.
+set_target_properties(bimg_encode PROPERTIES EXCLUDE_FROM_ALL TRUE)
 
 if(OPENTS_EXPERIMENTAL_CLANG_CL AND CMAKE_SIZEOF_VOID_P EQUAL 4)
     # bx treats Clang with the MSVC CRT like a non-x86 compiler and erases
@@ -75,6 +91,20 @@ if(WIN32)
     )
 endif()
 
+if(IOS)
+    # The iOS device layer reaches AVAudioSession, so the implementation reads its headers as
+    # Objective-C. macOS keeps the plain C translation unit.
+    set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/miniaudio-impl.c" PROPERTIES
+        LANGUAGE OBJC
+    )
+
+    target_link_libraries(miniaudio PUBLIC
+        "-framework AVFoundation"
+        "-framework AudioToolbox"
+        "-framework CoreFoundation"
+    )
+endif()
+
 if(MSVC)
     # Match the engine's floating-point model so the resampler behaves the same in both.
     target_compile_options(miniaudio PRIVATE /arch:SSE2 /fp:precise)
@@ -104,114 +134,111 @@ target_include_directories(lzo
 
 #
 # ---------------------------------------------------------
-# FreeType (font rasterization for RmlUi)
+# SDL3 (window, event loop, cursor, keyboard) -- non-Windows only
 # ---------------------------------------------------------
 #
+# Windows supplies the window, the message loop and the cursor itself, so the supported
+# build links none of this. Every other target needs one library that also reaches iOS,
+# which rules out a desktop-only toolkit and rules out writing AppKit and UIKit twice.
+# Audio stays on miniaudio; only the video, event and keyboard subsystems are built.
+if(NOT WIN32)
+    if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/SDL/CMakeLists.txt")
+        message(FATAL_ERROR
+            "thirdparty/SDL is empty. Fetch the submodules with:\n"
+            "  git submodule update --init --recursive")
+    endif()
+
+    set(SDL_SHARED OFF CACHE BOOL "" FORCE)
+    set(SDL_STATIC ON CACHE BOOL "" FORCE)
+    set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
+    set(SDL_TESTS OFF CACHE BOOL "" FORCE)
+    set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
+    set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
+    set(SDL_AUDIO OFF CACHE BOOL "" FORCE)
+    set(SDL_RENDER OFF CACHE BOOL "" FORCE)
+    set(SDL_CAMERA OFF CACHE BOOL "" FORCE)
+    set(SDL_HAPTIC OFF CACHE BOOL "" FORCE)
+    set(SDL_SENSOR OFF CACHE BOOL "" FORCE)
+    set(SDL_POWER OFF CACHE BOOL "" FORCE)
+    set(SDL_DIALOG OFF CACHE BOOL "" FORCE)
+
+    add_subdirectory(SDL)
+endif()
+
+#
+# ---------------------------------------------------------
+# FreeType (glyph rasterization for the UI font engine)
+# ---------------------------------------------------------
+#
+# Only RmlUi reaches this library, and only for the shipped sans-serif face. Its optional
+# dependencies would each add a library the engine does not otherwise carry, so every one
+# of them is refused here rather than left to whatever the build machine happens to have.
 if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/freetype/CMakeLists.txt")
     message(FATAL_ERROR
         "thirdparty/freetype is empty. Fetch the submodules with:\n"
         "  git submodule update --init --recursive")
 endif()
 
-# RmlUi defaults to shared libraries; the engine links every dependency statically.
-set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-
-# Only TrueType rasterization is needed. The gzip module uses FreeType's bundled zlib rather
-# than a system one; every other optional decoder and shaper is left out.
-set(FT_DISABLE_ZLIB ON CACHE BOOL "" FORCE)
 set(FT_DISABLE_BZIP2 ON CACHE BOOL "" FORCE)
 set(FT_DISABLE_PNG ON CACHE BOOL "" FORCE)
 set(FT_DISABLE_HARFBUZZ ON CACHE BOOL "" FORCE)
 set(FT_DISABLE_BROTLI ON CACHE BOOL "" FORCE)
-set(SKIP_INSTALL_ALL ON CACHE BOOL "" FORCE)
 
 add_subdirectory(freetype)
 
-# RmlUi looks for the target that FindFreetype would create. FreeType's tree exports
-# that name for installed consumers but never defines it inside a build tree.
-add_library(Freetype::Freetype ALIAS freetype)
+# FreeType names its export Freetype::Freetype but declares no target under that name in the
+# build tree, which is the name RmlUi looks for.
+if(NOT TARGET Freetype::Freetype)
+    add_library(Freetype::Freetype ALIAS freetype)
+endif()
 
 #
 # ---------------------------------------------------------
-# RmlUi (user interface documents)
+# RmlUi (documents, styling and layout for the UI shell)
 # ---------------------------------------------------------
 #
+# Built as a static library with the FreeType font engine. The samples carry their own
+# window and renderer backends, which is what the UI shell replaces, so none of them are
+# built and no backend is selected.
 if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/RmlUi/CMakeLists.txt")
     message(FATAL_ERROR
         "thirdparty/RmlUi is empty. Fetch the submodules with:\n"
         "  git submodule update --init --recursive")
 endif()
 
+set(BUILD_SHARED_LIBS OFF)
 set(RMLUI_FONT_ENGINE "freetype" CACHE STRING "" FORCE)
 set(RMLUI_SAMPLES OFF CACHE BOOL "" FORCE)
 set(RMLUI_LUA_BINDINGS OFF CACHE BOOL "" FORCE)
-set(RMLUI_LOTTIE_PLUGIN OFF CACHE BOOL "" FORCE)
 set(RMLUI_SVG_PLUGIN OFF CACHE BOOL "" FORCE)
+set(RMLUI_LOTTIE_PLUGIN OFF CACHE BOOL "" FORCE)
+set(RMLUI_HARFBUZZ_SAMPLE OFF CACHE BOOL "" FORCE)
 set(RMLUI_TRACY_PROFILING OFF CACHE BOOL "" FORCE)
-
-# The vendored FreeType above satisfies RmlUi's dependency check; this keeps a FreeType
-# installed on the build machine from being used instead.
-set(CMAKE_DISABLE_FIND_PACKAGE_Freetype ON)
+set(RMLUI_INSTALL_TARGETS_DIR "" CACHE STRING "" FORCE)
+set(RMLUI_IS_ROOT_PROJECT FALSE)
 
 add_subdirectory(RmlUi)
 
 #
 # ---------------------------------------------------------
-# Dear ImGui (developer overlays)
+# Dear ImGui (developer tooling on the same UI shell)
 # ---------------------------------------------------------
 #
-if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/imgui/imgui.h")
+# The core sources only. The bundled platform and renderer backends are left out; the UI
+# shell feeds ImGui through the engine's own message hook and draws it on bgfx.
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/imgui/imgui.cpp")
     message(FATAL_ERROR
         "thirdparty/imgui is empty. Fetch the submodules with:\n"
         "  git submodule update --init --recursive")
 endif()
 
-# ImGui ships no build files. Only the core is compiled; the platform and renderer
-# adapters are the engine's own.
 add_library(imgui STATIC
     "${CMAKE_CURRENT_SOURCE_DIR}/imgui/imgui.cpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/imgui/imgui_demo.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/imgui/imgui_draw.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/imgui/imgui_tables.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/imgui/imgui_widgets.cpp"
 )
 target_include_directories(imgui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/imgui")
-
-# Configuration macros change the layout of ImGui structures, so consumers must see the
-# same set as the implementation.
-target_compile_definitions(imgui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS)
-
-#
-# ---------------------------------------------------------
-# SDL (window, events, and input)
-# ---------------------------------------------------------
-#
-if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/SDL/CMakeLists.txt")
-    message(FATAL_ERROR
-        "thirdparty/SDL is empty. Fetch the submodules with:\n"
-        "  git submodule update --init --recursive")
-endif()
-
-set(SDL_SHARED OFF CACHE BOOL "" FORCE)
-set(SDL_STATIC ON CACHE BOOL "" FORCE)
-set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
-set(SDL_TESTS OFF CACHE BOOL "" FORCE)
-set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
-set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
-
-# Only the window, its events, and the keyboard and mouse are used. miniaudio plays the
-# sound and bgfx creates its own rendering contexts on the window.
-set(SDL_VIDEO ON CACHE BOOL "" FORCE)
-foreach(subsystem AUDIO GPU RENDER CAMERA JOYSTICK HAPTIC HIDAPI POWER SENSOR DIALOG TRAY)
-    set(SDL_${subsystem} OFF CACHE BOOL "" FORCE)
-endforeach()
-set(SDL_OPENGL OFF CACHE BOOL "" FORCE)
-set(SDL_OPENGLES OFF CACHE BOOL "" FORCE)
-set(SDL_VULKAN OFF CACHE BOOL "" FORCE)
-set(SDL_OFFSCREEN OFF CACHE BOOL "" FORCE)
-
-add_subdirectory(SDL)
-
 
 #
 # ---------------------------------------------------------

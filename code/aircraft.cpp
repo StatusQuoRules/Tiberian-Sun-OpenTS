@@ -257,7 +257,6 @@ void AircraftClass::Init(void)
 		HeightAGL = Class->Flight_Level();
 		Ammo = Class->MaxAmmo;
 		Strength = Class->MaxStrength;
-		IsCloakable = Class->IsCloakable;
 	}
 
 	if (House != NULL) {
@@ -615,7 +614,7 @@ void AircraftClass::AI(void)
 		}
 	}
 
-	if (SightTimer == 0) {
+	if (House->Is_Ally(PlayerPtr) && SightTimer == 0) {
 		Look();
 		SightTimer = TICKS_PER_SECOND;
 	}
@@ -627,8 +626,8 @@ void AircraftClass::AI(void)
 	}
 
 	if (Cargo.Is_Something_Attached() && Class->IsCarryall) {
-		Cargo.Attached_Object()->PrimaryFacing.Set(SecondaryFacing.Current());
-		Cargo.Attached_Object()->SecondaryFacing.Set(SecondaryFacing.Current());
+		Cargo.Attached_Object()->PrimaryFacing = SecondaryFacing;
+		Cargo.Attached_Object()->SecondaryFacing = SecondaryFacing;
 		Cargo.Attached_Object()->PositionCoord = PositionCoord;
 	}
 }
@@ -815,7 +814,7 @@ int AircraftClass::Do_MISSION_UNLOAD(void)
 						Map.Place_Down(PositionCell, this);
 
 						if (!unit->IsInTransport) {
-							if (unit->Team != NULL && Team != NULL) {
+							if (unit->Team != NULL) {
 								Team->Add(unit);
 							}
 						}
@@ -1045,9 +1044,9 @@ int AircraftClass::Paradrop_Cargo(void)
  * HISTORY:                                                                                    *
  *   03/19/1995 JLB : Created.                                                                 *
  *=============================================================================================*/
-static inline bool Aircraft_Fire_Shrouded(Coord const & coord, HouseClass const * house)
+static inline bool Aircraft_Fire_Shrouded(Coord const & coord)
 {
-	return(Map.Is_Shrouded(coord + Coord(2 * CELL_LEPTON_W, -2 * CELL_LEPTON_H), house));
+	return(Map.Is_Shrouded(coord + Coord(2 * CELL_LEPTON_W, -2 * CELL_LEPTON_H)));
 }
 
 
@@ -1105,14 +1104,13 @@ BulletClass * AircraftClass::Fire_At(AbstractClass * target, int which)
 			bullet->Velocity.Set_Speed(PrimaryWeapon->MaxSpeed);
 		}
 
-		HouseClass const * viewer = House->Player_View();
-		if (viewer != NULL) {
-			if (Map.Is_Shrouded(PositionCoord, viewer) ||
-				Map.Is_Shrouded(PositionCoord + Coord(2 * CELL_LEPTON_W, 2 * CELL_LEPTON_H), viewer) ||
-				Map.Is_Shrouded(PositionCoord + Coord(-2 * CELL_LEPTON_W, -2 * CELL_LEPTON_H), viewer) ||
-				Map.Is_Shrouded(PositionCoord + Coord(2 * CELL_LEPTON_W, -2 * CELL_LEPTON_H), viewer) ||
-				Aircraft_Fire_Shrouded(PositionCoord, viewer) ||
-				Map.Is_Shrouded(target->Center_Coord(), viewer)) {
+		if (House->Is_Player_Control()) {
+			if (Map.Is_Shrouded(PositionCoord) ||
+				Map.Is_Shrouded(PositionCoord + Coord(2 * CELL_LEPTON_W, 2 * CELL_LEPTON_H)) ||
+				Map.Is_Shrouded(PositionCoord + Coord(-2 * CELL_LEPTON_W, -2 * CELL_LEPTON_H)) ||
+				Map.Is_Shrouded(PositionCoord + Coord(2 * CELL_LEPTON_W, -2 * CELL_LEPTON_H)) ||
+				Aircraft_Fire_Shrouded(PositionCoord) ||
+				Map.Is_Shrouded(target->Center_Coord())) {
 				Map.Sight_From(PositionCoord, Rule->AttackingAircraftSightRange, House);
 			}
 		}
@@ -1979,7 +1977,7 @@ ActionType AircraftClass::What_Action(ObjectClass const * target, bool disallow_
 {
 	ActionType action = BASECLASS::What_Action(target, disallow_force);
 
-	if (Class->IsCarryall && House->Is_Player_Commanded()) {
+	if (Class->IsCarryall && House->Is_Player_Control()) {
 		if (action == ACTION_SELECT || action == ACTION_NONE) {
 			if (House->Is_Ally(target)) {
 				if (!target->Is_Techno() || target->Owner_HouseClass()->Is_Ally(this)) {
@@ -2010,7 +2008,7 @@ ActionType AircraftClass::What_Action(ObjectClass const * target, bool disallow_
 	/*
 	**	Special return to friendly repair factory action.
 	*/
-	if (House->Is_Player_Commanded() && (action == ACTION_SELECT || action == ACTION_MOVE) && target->RTTI == RTTI_BUILDING) {
+	if (House->Is_Player_Control() && (action == ACTION_SELECT || action == ACTION_MOVE) && target->RTTI == RTTI_BUILDING) {
 		BuildingClass * building = (BuildingClass *)target;
 		if ((building->Class->IsCanUnitRepair || building->Class->IsHelipad) && !building->In_Radio_Contact() && !building->Cargo.Is_Something_Attached()) {
 			if (((AircraftClass *)this)->Transmit_Message(RADIO_CAN_LOAD, building) == RADIO_ROGER) {
@@ -2053,7 +2051,7 @@ ActionType AircraftClass::What_Action(ObjectClass const * target, bool disallow_
  *=============================================================================================*/
 ActionType AircraftClass::What_Action(Cell const & cell, bool check_fog, bool disallow_force) const
 {
-	if (!House->Is_Player_Commanded()) {
+	if (!House->Is_Player_Control()) {
 		return(ACTION_NONE);
 	}
 
@@ -2808,7 +2806,7 @@ MoveType AircraftClass::Can_Enter_Cell(CellClass const * cell, FacingType, int c
 		if (!cell->Is_Clear_To_Move(SPEED_WINGED, false, false)) return(MOVE_NO);
 	}
 
-	if (Session.Type == GAME_NORMAL && IsOwnedByPlayer && !IsALoaner && Map.Is_Shrouded(cell->Center_Coord(), House)) {
+	if (Session.Type == GAME_NORMAL && IsOwnedByPlayer && !IsALoaner && Map.Is_Shrouded(cell->Center_Coord())) {
 		return(MOVE_NO);
 	}
 
@@ -2864,7 +2862,7 @@ AbstractClass * AircraftClass::Good_Fire_Location(AbstractClass * target) const
 				Coord newcoord = Move_Coord(tcoord, (Dir256)face, r);
 				Cell newcell = newcoord.As_Cell();
 
-				if (Map.In_Local_Radar(newcell) && (Session.Type != GAME_NORMAL || Map[newcell].IsVisible[PlayerPtr]) && Cell_Seems_Ok(newcell, true)) {
+				if (Map.In_Local_Radar(newcell) && (Session.Type != GAME_NORMAL || Map[newcell].IsVisible) && Cell_Seems_Ok(newcell, true)) {
 					int dist;
 					if (altcoord != COORD_NONE) {
 						dist = Point2D(newcoord).Distance_To(Point2D(altcoord));
@@ -3702,9 +3700,7 @@ LayerType AircraftClass::In_Which_Layer(void) const
  *=============================================================================================*/
 void AircraftClass::Look(bool incremental, bool dont_map)
 {
-	if (IsInLimbo) {
-		return;
-	}
+	assert(!IsInLimbo);
 
 	int sight_range = Class->SightRange;
 	if (HeightAGL == 0) {

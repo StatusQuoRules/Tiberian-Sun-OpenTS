@@ -11,13 +11,23 @@
 
 #include "skirmish.h"
 
-#include "_xmouse.h"
+#include "_rules.h"
+#include "data.h"
+#include "globals.h"
+#include "goptions.h"
 #include "houstype.h"
+#include "netdlg2.h"
 #include "init.h"
+#include "language/language.h"
+#include "mapgen.h"
+#include "mplayer.h"
+#include "msgbox.h"
 #include "netshare.h"
 #include "newmenu.h"
-#include "session.h"
-#include "ui/screens/skirmish/uiskirmish.h"
+#include "rules.h"
+#include "ui/uiskirmish.h"
+#include "win.h"
+
 
 
 /// <summary>
@@ -30,26 +40,36 @@
 /// <returns>bool; Did the player accept the settings and ask for the game to start?</returns>
 bool Skirmish_Mode_Dialog(void)
 {
+	int rc = -1;
+
 	Prepare_Side_Roster();
 
 	Hide_Mouse();
 	Draw_Menu_Background();
 	Show_Mouse();
 
-	bool started = UI_Skirmish_Dialog();
+	UISkirmishPresenterClass screen;
+	screen.Refresh();
 
-	if (MultiplayerMapPreview != NULL) {
-		delete MultiplayerMapPreview;
-		MultiplayerMapPreview = NULL;
+	if (UI_Skirmish_Screen(screen).Outcome != UIResult::OUTCOME_FAILED_TO_OPEN) {
+		rc = screen.Accepted() ? IDOK : IDCANCEL;
 	}
 
-	Session.Write_MultiPlayer_Settings();
+	if (rc == -1) {
+		rc = IDCANCEL;
+	}
 
-	if (!started) {
+	screen.End();
+
+	if (rc == IDCANCEL) {
 		Hide_Mouse();
 		Draw_Menu_Background();
 		Show_Mouse();
 	}
 
-	return(started);
+	if (rc == IDOK) {
+		return(true);
+	}
+
+	return(false);
 }

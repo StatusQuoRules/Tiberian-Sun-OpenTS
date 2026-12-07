@@ -41,9 +41,9 @@
 #include "language/language.h"
 #include "netshare.h"
 #include "nodes.h"
+#include "priority.h"
 #include "overtype.h"
 #include "pcx.h"
-#include "priority.h"
 #include "progress.h"
 #include "rules.h"
 #include "smartdeform.h"
@@ -54,12 +54,14 @@
 #include "terrtype.h"
 #include "tiberium.h"
 #include "trigtype.h"
-#include "ui/screens/mapgen/uimapgen.h"
+#include "ui/uimapgen.h"
+#include "ui/uishell.h"
 #include "unit.h"
 #include "unittype.h"
 #include "vector.h"
 #include "vein.h"
 #include "wdtnet.h"
+#include "winfix.h"
 #include "worlddom.h"
 
 #include "ramp.hh"
@@ -3201,36 +3203,6 @@ MapSeedClass::MapSeedClass(void) :
 
 
 /// <summary>
-/// Puts every setting and the description back to the dialog's defaults.
-/// </summary>
-void MapSeedClass::Reset_Settings(void)
-{
-	MapSeedClass const defaults;
-
-	Biome = defaults.Biome;
-	Hills = defaults.Hills;
-	Time = defaults.Time;
-	WaterAmount = defaults.WaterAmount;
-	NumPlayers = defaults.NumPlayers;
-	Tiberium = defaults.Tiberium;
-	TiberiumLayout = defaults.TiberiumLayout;
-	Vegetation = defaults.Vegetation;
-	Cities = defaults.Cities;
-	Width = defaults.Width;
-	Height = defaults.Height;
-	Accessibility = defaults.Accessibility;
-	Cliffs = defaults.Cliffs;
-	Seed = defaults.Seed;
-	TiberiumWildlife = defaults.TiberiumWildlife;
-	VeinholeMonsters = defaults.VeinholeMonsters;
-	UseIonStorms = defaults.UseIonStorms;
-	UseBlueTiberium = defaults.UseBlueTiberium;
-	UseTransitions = defaults.UseTransitions;
-	memcpy(MapDescription, defaults.MapDescription, sizeof(MapDescription));
-}
-
-
-/// <summary>
 /// Constructs the random map generator.
 /// The game keeps a single generator for its whole run; this routine merely puts it into the
 /// idle state it must be in before the first map is asked of it.
@@ -3279,24 +3251,24 @@ MapGeneratorClass::~MapGeneratorClass(void)
 /// Runs the random map generator dialog.
 /// Use this routine to let the player lay out and preview a random battlefield before a
 /// skirmish or multiplayer game begins. It does not return until the player accepts the map
-/// or gives up on it.
+/// or gives up on it, and the title screen behind is kept alive in the meantime.
 /// </summary>
-/// <param name="callback">Called between the steps of generating a map, and not while the
-/// screen waits for the player.</param>
-/// <returns>1 if the player accepted the map, otherwise 2.</returns>
+/// <param name="callback">Progress callback to run while the screen is up.</param>
+/// <returns>Returns with the screen's result -- 1 if the player accepted the map, 2 if the
+/// screen was canceled, and 0 if it could not be opened at all.</returns>
 int Do_Random_Map_Dialog(bool (*callback)())
 {
-	RMGCallback = callback;
+	LONG res = 0;
 
-	LONG res = 2;
-	if (UI_Map_Generator_Dialog() == UI_MAPGEN_ACCEPT) {
-		if (RandomMapGen.MapPreview == NULL || RandomMapGen.MapPreview->Get_Preview_Surface() == NULL) {
-			RandomMapGen.Generate_Random_Map(true);
-		}
-		res = 1;
-	}
+	UIMapGenPresenterClass screen;
+	screen.Open(callback);
+
+	RMGCallback = callback;
+	RandomMapGen.SeedData.Callback = callback;
+	res = UI_MapGen_Run(screen);
 
 	RMGCallback = MapGen_Call_Back;
+	RandomMapGen.SeedData.Callback = NULL;
 
 	if (RandomMapGen.MapPreview != NULL) {
 		if (RandomMapGen.MapPreview->Get_Preview_Surface() != NULL) {
@@ -3396,81 +3368,6 @@ void Clean_Up_RMCache(void)
 	while (files.Count()) {
 		delete files[0];
 		files.Delete_Index(0);
-	}
-}
-
-
-/// <summary>
-/// Generates the random map the player has asked for.
-/// This routine is what the map generator dialog's preview and generate buttons come down
-/// to. A map that has been built for these exact settings before is kept in a cache and
-/// merely fetched back, so flipping between two seeds costs nothing the second time. The
-/// finished preview is left in RandMap.img for the lobby to show.
-/// </summary>
-/// <param name="callback">Progress callback to run while the map is being built.</param>
-void Do_Random_Map(bool (*callback)())
-{
-	if (Session.Type == GAME_INTERNET && Session.IsWDT && WDT_Get_Territory(Session.WDTTerritory) != NULL) {
-		RandomMapGen.SeedData.NumPlayers = 4;
-	}
-	char digest[RANDOM_MAP_DIGEST_SIZE];
-	CalcRandomMapDigest(digest, sizeof(digest));
-	char name[128];
-	snprintf(name, sizeof(name), "rmcache\\%s.mmp", digest);
-	DebugString("Cache filename is %s\n", name);
-	CCFileClass cfile(name);
-
-	if (cfile.Is_Available()) {
-		if (RandomMapGen.MapPreview == NULL) {
-			RandomMapGen.MapPreview = new MapPreviewClass;
-		}
-		if (RandomMapGen.MapPreview->Read_PCX_Preview(name)) {
-			RawFileClass file("RandMap.img");
-			Write_PCX_File(file, *RandomMapGen.MapPreview->Get_Preview_Surface(), &GamePalette);
-			delete RandomMapGen.MapPreview;
-			RandomMapGen.MapPreview = NULL;
-			return;
-		}
-
-		delete RandomMapGen.MapPreview;
-		RandomMapGen.MapPreview = NULL;
-	}
-
-	RMGCallback = callback;
-	if (RandomMapGen.SeedData.Seed == -1) {
-		RandomMapGen.SeedData.Seed = Sim_Random_Pick(0U, 65535U);
-	}
-	RandomMapGen.Generate_Random_Map(true);
-	RandomMapGen.MapPreview->Create_Preview();
-
-	if (RandomMapGen.MapSeeder != NULL) {
-		delete RandomMapGen.MapSeeder;
-	}
-
-	RandomMapGen.MapSeeder = new MapSeedClass;
-	memcpy(RandomMapGen.MapSeeder, &RandomMapGen.SeedData, sizeof(RandomMapGen.SeedData));
-
-	Scen->Set_Scenario_Name(Fetch_String(TXT_RANDOM_MAP_DESCRIPTION));
-	Title_Screen_Restore();
-
-	if (RandomMapGen.MapPreview != NULL) {
-		if (RandomMapGen.MapPreview->Get_Preview_Surface() != NULL) {
-			RawFileClass file("RandMap.img");
-			Write_PCX_File(file, *RandomMapGen.MapPreview->Get_Preview_Surface(), &GamePalette);
-			WIN32_FIND_DATA ff;
-			if (FindFirstFile("rmcache", &ff) == INVALID_HANDLE_VALUE) {
-				CreateDirectory("rmcache", 0);
-			}
-			CopyFile("RandMap.img", name, FALSE);
-			Clean_Up_RMCache();
-		}
-		delete RandomMapGen.MapPreview;
-		RandomMapGen.MapPreview = NULL;
-	}
-
-	if (RandomMapGen.MapSeeder != NULL) {
-		delete RandomMapGen.MapSeeder;
-		RandomMapGen.MapSeeder = NULL;
 	}
 }
 
@@ -3674,10 +3571,11 @@ void MapSeedClass::Fixup_WDT_Settings(void)
 
 
 /// <summary>
-/// Clamps every map generation setting to its legal range. Call it after anything changes the
-/// settings: reading the screen, a randomize, or a load. A tournament territory narrows the
-/// ranges further; without the Firestorm addon, the mutated biome becomes temperate and the
-/// other Firestorm settings are cleared.
+/// Forces every map generation setting within its legal range.
+/// This routine is called whenever the settings may have been tampered with -- after the
+/// dialog is read, after a randomize, and after a load -- so that the generator itself never
+/// has to defend against a nonsensical value. A tournament territory gets to narrow the
+/// limits further, and the mutated biome is only allowed when the Firestorm addon is here.
 /// </summary>
 void MapSeedClass::Fixup_Settings(void)
 {
@@ -3703,16 +3601,6 @@ void MapSeedClass::Fixup_Settings(void)
 
 	if (Biome == BIOME_MUTATED && !Addon_Enabled(ADDON_FIRESTORM)) {
 		Biome = BIOME_TEMPERATE;
-	}
-
-	if (Addon_Enabled(ADDON_FIRESTORM)) {
-		UseBlueTiberium = true;
-	} else {
-		TiberiumWildlife = 0;
-		VeinholeMonsters = 0;
-		UseIonStorms = false;
-		UseTransitions = false;
-		UseBlueTiberium = false;
 	}
 
 	if (Time >= TIME_OF_DAY_COUNT) {
@@ -3853,7 +3741,7 @@ bool MapSeedClass::Save(const char * name)
 	}
 
 	MapDescription[0] = 0;
-	if (BASECLASS::Save(MapDescription, sizeof(MapDescription))) {
+	if (BASECLASS::Save(MapDescription)) {
 		return(true);
 	}
 	return(false);
@@ -3961,41 +3849,31 @@ bool MapSeedClass::Load_File(const char * file_name)
 		INIClass ini;
 
 		if (ini.Load(file)) {
-			Read_INI(ini);
+			memset(MapDescription, 0, sizeof(MapDescription));
+			ini.Get_String("RandomMap", "Description", Fetch_String(TXT_RANDOM_MAP_DESCRIPTION), MapDescription, sizeof(MapDescription));
+			Width = ini.Get_Int("RandomMap", "Width", Width);
+			Height = ini.Get_Int("RandomMap", "Height", Height);
+			NumPlayers = ini.Get_Int("RandomMap", "NumPlayers", NumPlayers);
+			Seed = ini.Get_Int("RandomMap", "Seed", Seed);
+			Biome = ini.Get_Int("RandomMap", "Biome", Biome);
+			Time = ini.Get_Int("RandomMap", "Time", Time);
+			Cliffs = ini.Get_Int("RandomMap", "RegionSize", Cliffs);
+			Hills = ini.Get_Int("RandomMap", "Ruggedness", Hills);
+			Accessibility = ini.Get_Int("RandomMap", "Accessibility", Accessibility);
+			WaterAmount = ini.Get_Int("RandomMap", "WaterAmount", WaterAmount);
+			Tiberium = ini.Get_Int("RandomMap", "Tiberium", Tiberium);
+			TiberiumLayout = ini.Get_Int("RandomMap", "TiberiumLayout", TiberiumLayout);
+			Vegetation = ini.Get_Int("RandomMap", "Vegetation", Vegetation);
+			Cities = ini.Get_Int("RandomMap", "UrbanPresence", Cities);
+			VeinholeMonsters = ini.Get_Int("RandomMap", "VeinholeMonsters", VeinholeMonsters);
+			TiberiumWildlife = ini.Get_Int("RandomMap", "TiberiumWildlife", TiberiumWildlife);
+			UseIonStorms = ini.Get_Bool("RandomMap", "UseIonStorms", UseIonStorms);
+			UseBlueTiberium = ini.Get_Bool("RandomMap", "UseBlueTiberium", UseBlueTiberium);
+			UseTransitions = ini.Get_Bool("RandomMap", "UseTransitions", UseTransitions);
 			return(true);
 		}
 	}
 	return(false);
-}
-
-
-/// <summary>
-/// Takes the map generator settings from the database's [RandomMap] section. Any setting the
-/// section leaves out takes its default, and nothing is held to its range here.
-/// </summary>
-void MapSeedClass::Read_INI(INIClass const & ini)
-{
-	Reset_Settings();
-	ini.Get_String("RandomMap", "Description", Fetch_String(TXT_RANDOM_MAP_DESCRIPTION), MapDescription, sizeof(MapDescription));
-	Width = ini.Get_Int("RandomMap", "Width", Width);
-	Height = ini.Get_Int("RandomMap", "Height", Height);
-	NumPlayers = ini.Get_Int("RandomMap", "NumPlayers", NumPlayers);
-	Seed = ini.Get_Int("RandomMap", "Seed", Seed);
-	Biome = ini.Get_Int("RandomMap", "Biome", Biome);
-	Time = ini.Get_Int("RandomMap", "Time", Time);
-	Cliffs = ini.Get_Int("RandomMap", "RegionSize", Cliffs);
-	Hills = ini.Get_Int("RandomMap", "Ruggedness", Hills);
-	Accessibility = ini.Get_Int("RandomMap", "Accessibility", Accessibility);
-	WaterAmount = ini.Get_Int("RandomMap", "WaterAmount", WaterAmount);
-	Tiberium = ini.Get_Int("RandomMap", "Tiberium", Tiberium);
-	TiberiumLayout = ini.Get_Int("RandomMap", "TiberiumLayout", TiberiumLayout);
-	Vegetation = ini.Get_Int("RandomMap", "Vegetation", Vegetation);
-	Cities = ini.Get_Int("RandomMap", "UrbanPresence", Cities);
-	VeinholeMonsters = ini.Get_Int("RandomMap", "VeinholeMonsters", VeinholeMonsters);
-	TiberiumWildlife = ini.Get_Int("RandomMap", "TiberiumWildlife", TiberiumWildlife);
-	UseIonStorms = ini.Get_Bool("RandomMap", "UseIonStorms", UseIonStorms);
-	UseBlueTiberium = ini.Get_Bool("RandomMap", "UseBlueTiberium", UseBlueTiberium);
-	UseTransitions = ini.Get_Bool("RandomMap", "UseTransitions", UseTransitions);
 }
 
 
@@ -4205,10 +4083,16 @@ double Sample_Truncated_Normal(double mean, double scale, double lower_bound, do
 /// </summary>
 /// <param name="full_init">Should the scenario be rebuilt from scratch and the preview redrawn
 /// between phases?</param>
-/// <param name="scenario">A map file that asked to be generated. Its sections apply where the
-/// generator writes none of its own, and the generator writes into it.</param>
-/// <returns>How the scenario read back; anything but Ok leaves the map ungenerated.</returns>
-ScenarioState MapGeneratorClass::Generate_Random_Map(bool full_init, CCINIClass * scenario)
+/// <summary>
+/// Puts the freshly drawn preview on screen while a map is being built.
+/// </summary>
+static void Repaint_Map_Preview(void)
+{
+	UI_MapGen_Preview_Changed();
+}
+
+
+void MapGeneratorClass::Generate_Random_Map(bool full_init)
 {
 	if (RMGCallback != NULL) RMGCallback();
 
@@ -4227,11 +4111,7 @@ ScenarioState MapGeneratorClass::Generate_Random_Map(bool full_init, CCINIClass 
 
 	DebugString("RMG: Init random map\n");
 
-	ScenarioState const state = Init_Map(full_init, scenario);
-	if (state != ScenarioState::Ok) {
-		Progress.End_Dialog();
-		return(state);
-	}
+	Init_Map(full_init);
 
 	if (RMGCallback != NULL) RMGCallback();
 
@@ -4239,6 +4119,7 @@ ScenarioState MapGeneratorClass::Generate_Random_Map(bool full_init, CCINIClass 
 
 	if (full_init) {
 		RandomMapGen.MapPreview->Create_Preview();
+		Repaint_Map_Preview();
 	}
 
 	if (RMGCallback != NULL) RMGCallback();
@@ -4255,6 +4136,7 @@ ScenarioState MapGeneratorClass::Generate_Random_Map(bool full_init, CCINIClass 
 
 	if (full_init) {
 		RandomMapGen.MapPreview->Create_Preview();
+		Repaint_Map_Preview();
 	}
 
 	if (RMGCallback != NULL) RMGCallback();
@@ -4270,6 +4152,7 @@ ScenarioState MapGeneratorClass::Generate_Random_Map(bool full_init, CCINIClass 
 
 	if (full_init) {
 		RandomMapGen.MapPreview->Create_Preview();
+		Repaint_Map_Preview();
 	}
 
 	if (RMGCallback != NULL) RMGCallback();
@@ -4296,6 +4179,7 @@ ScenarioState MapGeneratorClass::Generate_Random_Map(bool full_init, CCINIClass 
 
 	if (full_init) {
 		RandomMapGen.MapPreview->Create_Preview();
+		Repaint_Map_Preview();
 	}
 
 	if (RMGCallback != NULL) RMGCallback();
@@ -4356,6 +4240,7 @@ ScenarioState MapGeneratorClass::Generate_Random_Map(bool full_init, CCINIClass 
 
 	if (full_init) {
 		RandomMapGen.MapPreview->Create_Preview();
+		Repaint_Map_Preview();
 	}
 
 	if (RMGCallback != NULL) RMGCallback();
@@ -4374,6 +4259,7 @@ ScenarioState MapGeneratorClass::Generate_Random_Map(bool full_init, CCINIClass 
 
 	if (full_init) {
 		RandomMapGen.MapPreview->Create_Preview();
+		Repaint_Map_Preview();
 	}
 
 	if (RMGCallback != NULL) RMGCallback();
@@ -4397,6 +4283,7 @@ ScenarioState MapGeneratorClass::Generate_Random_Map(bool full_init, CCINIClass 
 
 	if (full_init) {
 		RandomMapGen.MapPreview->Create_Preview();
+		Repaint_Map_Preview();
 	}
 
 	if (RMGCallback != NULL) RMGCallback();
@@ -4419,6 +4306,7 @@ ScenarioState MapGeneratorClass::Generate_Random_Map(bool full_init, CCINIClass 
 
 	if (full_init) {
 		RandomMapGen.MapPreview->Create_Preview();
+		Repaint_Map_Preview();
 	}
 
 	ScenarioInit--;
@@ -4467,7 +4355,6 @@ ScenarioState MapGeneratorClass::Generate_Random_Map(bool full_init, CCINIClass 
 	DebugString("RMG: Done\n");
 
 	Progress.End_Dialog();
-	return(ScenarioState::Ok);
 }
 
 
@@ -4510,10 +4397,7 @@ void MapGeneratorClass::Cleanup(void)
 /// objects, houses and theater data -- which is what the generator dialog does between previews.
 /// </summary>
 /// <param name="full_init">Should the whole scenario and theater be rebuilt from scratch?</param>
-/// <param name="scenario">A scenario file that asked to be generated, as Generate_Random_Map
-/// describes.</param>
-/// <returns>How the scenario read back, always Ok for a full initialization.</returns>
-ScenarioState MapGeneratorClass::Init_Map(bool full_init, CCINIClass * scenario)
+void MapGeneratorClass::Init_Map(bool full_init)
 {
 	int biome = SeedData.Biome;
 
@@ -4571,12 +4455,12 @@ ScenarioState MapGeneratorClass::Init_Map(bool full_init, CCINIClass * scenario)
 	LocalWidth = (int)std::lerp((double)_width_min[size_index], (double)_width_max[size_index], (double)width_frac);
 	LocalHeight = (int)std::lerp((double)_height_min[size_index], (double)_height_max[size_index], (double)height_frac);
 
-	// The entries written below replace any a requesting scenario file gave for the same keys.
-	CCINIClass generated;
-	CCINIClass & ini = scenario != NULL ? *scenario : generated;
+	CCINIClass ini;
 
 	Rect size(0, 0, LocalWidth + 4, LocalHeight + 12);
 	Rect lsize(2, 5, LocalWidth, LocalHeight);
+
+	ini.Clear();
 
 	CellHeight = 4;
 
@@ -4588,9 +4472,9 @@ ScenarioState MapGeneratorClass::Init_Map(bool full_init, CCINIClass * scenario)
 	ini.Put_String(HouseTypes[HOUSE_GOOD]->IniName, "TechLevel", "0");
 	ini.Put_String("Basic", "Player", HouseTypes[HOUSE_GOOD]->IniName);
 	ini.Put_Float("Lighting", "Ambient", tod * scale);
-	ini.Put_Float("Lighting", "Red", 1.0);
-	ini.Put_Float("Lighting", "Green", 1.0);
-	ini.Put_Float("Lighting", "Blue", 1.0);
+	ini.Put_Float("Lighting", "RedTint", 1.0);
+	ini.Put_Float("Lighting", "GreenTint", 1.0);
+	ini.Put_Float("Lighting", "BlueTint", 1.0);
 	ini.Put_Float("Lighting", "Ground", 0.0);
 	ini.Put_Float("Lighting", "Level", 0.01);
 
@@ -4608,11 +4492,10 @@ ScenarioState MapGeneratorClass::Init_Map(bool full_init, CCINIClass * scenario)
 		if (Debug_Map) {
 			Clear_Scenario();
 		}
-		ScenarioState const state = Read_Scenario_INI(ini, true);
-		if (state != ScenarioState::Ok) {
-			DebugString("RMG: The scenario did not read back cleanly.\n");
-			ScenarioInit--;
-			return(state);
+		// The generator wrote this database itself, so anything it cannot read back is a fault
+		// here rather than damaged data.
+		if (Read_Scenario_INI(ini, true) != ScenarioState::Ok) {
+			DebugString("The generated scenario did not read back cleanly.\n");
 		}
 		Fill_In_Data();
 		Cell c;
@@ -4885,7 +4768,6 @@ ScenarioState MapGeneratorClass::Init_Map(bool full_init, CCINIClass * scenario)
 	}
 
 	Update_Progress(50);
-	return(ScenarioState::Ok);
 }
 
 

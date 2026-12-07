@@ -1596,6 +1596,10 @@ struct IsoBlitState {
 	unsigned short HalfbrightMask;
 };
 
+// Held only in memory, so the pointers may be any width, but the field count is fixed. The
+// members after the pointers measure 46 bytes and pad out to 48 at either width.
+static_assert(sizeof(IsoBlitState) == 15 * sizeof(void *) + 48, "Isometric blit state layout changed");
+
 
 IsoBlitState IsoDrawData;
 unsigned short _iso_row_offsets[ISO_DRAW_WIDTH*ISO_DRAW_HEIGHT];

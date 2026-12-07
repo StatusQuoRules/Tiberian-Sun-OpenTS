@@ -133,7 +133,7 @@ class TActionClass : public AbstractClass
 			VoxelAnimType				VAnim;
 			CrateType					Crate;
 			bool						Bool;		// Boolean value.
-			int							Value;
+			long						Value;
 			float						Float;
 		} Data;
 

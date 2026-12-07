@@ -49,6 +49,7 @@ class TabClass: public SidebarClass
 		static void Draw_Credits_Tab(void);
 		static void Hilite_Tab(int tab);
 		void Flash_Money(void);
+		void Update_Credits_Tab();
 
 		virtual void One_Time(void) override;							// One-time inits
 		void Redraw_Tab(void) {IsToRedraw = true;Flag_To_Redraw();};

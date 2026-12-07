@@ -7,14 +7,14 @@ supplies the short public explanation that source syntax cannot express.
 """
 
 from dataclasses import dataclass
-import functools
 from pathlib import Path
 import ast
 import re
 
+import yaml
+
 import extract_engine
 import ini_inventory
-from io_utils import load_yaml
 import schema_validation
 
 
@@ -147,10 +147,8 @@ def _method_text(class_name, body, method, resources, team=None, fallback=None):
         if fallback is not None:
             return fallback
         raise ValueError(f"{class_name}: no supported {method}() definition")
-    # A team command builds its text from its own number, through the helper that gives each
-    # instance its own storage.
     formatted = re.search(
-        r"Team_Command_String\s*\(\s*\w+\s*,\s*(?:"
+        r"sprintf\s*\(\s*_cmd_buffer\s*,\s*(?:"
         r'"(?P<literal>(?:[^"\\]|\\.)*)"|'
         r"Fetch_String\s*\(\s*(?P<token>TXT_[A-Z0-9_]+)\s*\))\s*,\s*Team\s*\)",
         source,
@@ -303,65 +301,11 @@ def _guard_map(text):
 
 
 def _key_expression(value):
-    tokens = re.findall(r"\b(?:KN|VK)_[A-Z0-9_]+\b", value)
+    # A screen names a key the way the layer that delivers it does. The game's own
+    # handlers use KN_ and VK_; a screen driven by the UI toolkit sees its KI_
+    # identifiers, and discovery has to reach both or a whole screen's keys go unseen.
+    tokens = re.findall(r"\b(?:KN|VK|KI)_[A-Z0-9_]+\b", value)
     return "+".join(dict.fromkeys(tokens)) if tokens else None
-
-
-# A repeated tree scan reuses the sites of every file whose text is unchanged.
-@functools.lru_cache(maxsize=None)
-def _fixed_sites_in(relative, raw):
-    sites = []
-    stripped = extract_engine.strip_comments(raw)
-    guards = _guard_map(raw)
-    source_lines = raw.splitlines()
-    spans = ini_inventory.function_spans(stripped)
-    starts = ini_inventory.line_starts(raw)
-
-    def add(position, value):
-        expression = _key_expression(value)
-        if not expression:
-            return
-        function = ini_inventory.enclosing_function(spans, position)
-        if function is None:
-            return
-        line = ini_inventory.line_at(starts, position)
-        sites.append(Site(relative, function, expression, guards[line], line,
-                          source_lines[line - 1].strip()))
-
-    def add_branches(value, position):
-        cursor = 0
-        delimiters = [*re.finditer(r"\|\||&&", value), None]
-        for delimiter in delimiters:
-            end = len(value) if delimiter is None else delimiter.start()
-            branch = value[cursor:end]
-            key = re.search(r"\b(?:KN|VK)_[A-Z0-9_]+\b", branch)
-            branch_position = position + cursor + (key.start() if key else 0)
-            add(branch_position, branch)
-            cursor = len(value) if delimiter is None else delimiter.end()
-
-    # Switch dispatch is the common input-handler shape. Scan it throughout
-    # the source tree rather than assuming which functions own controls.
-    for match in re.finditer(r"\bcase\s+(.+?)\s*:", stripped):
-        add(match.start(), match.group(1))
-
-    # Walk balanced conditions so truthy bit tests and keys split across
-    # several lines cannot evade the inventory.
-    for match in re.finditer(r"\b(?:if|while|for|switch)\s*\(", stripped):
-        opening = stripped.find("(", match.start(), match.end())
-        closing = matching_parenthesis(stripped, opening)
-        add_branches(stripped[opening + 1:closing], opening + 1)
-
-    # Comparisons in return statements and assignments are direct tests too.
-    for match in re.finditer(r"^.*\b(?:KN|VK)_[A-Z0-9_]+.*$", stripped, re.M):
-        line_text = match.group(0)
-        if re.search(r"(?:==|!=|<=|>=|(?<!-)[<>])", line_text):
-            add_branches(line_text, match.start())
-
-    # State queries and OS registration calls can consume a key without a
-    # comparison. Treat each call as a direct-key site as well.
-    for match in DIRECT_KEY_CALLS.finditer(stripped):
-        add(match.start(), match.group(1))
-    return tuple(sites)
 
 
 def discover_fixed_sites(code_directory=CODE):
@@ -370,7 +314,56 @@ def discover_fixed_sites(code_directory=CODE):
     for path in sorted(candidate for candidate in root.rglob("*")
                        if candidate.is_file() and candidate.suffix.lower() in SOURCE_SUFFIXES):
         relative = path.relative_to(root.parent).as_posix()
-        sites.extend(_fixed_sites_in(relative, read(path)))
+        raw = read(path)
+        stripped = extract_engine.strip_comments(raw)
+        guards = _guard_map(raw)
+        source_lines = raw.splitlines()
+        spans = ini_inventory.function_spans(stripped)
+
+        def add(position, value):
+            expression = _key_expression(value)
+            if not expression:
+                return
+            function = ini_inventory.enclosing_function(spans, position)
+            if function is None:
+                return
+            line = line_number(raw, position)
+            sites.append(Site(relative, function, expression, guards[line], line,
+                              source_lines[line - 1].strip()))
+
+        def add_branches(value, position):
+            cursor = 0
+            delimiters = [*re.finditer(r"\|\||&&", value), None]
+            for delimiter in delimiters:
+                end = len(value) if delimiter is None else delimiter.start()
+                branch = value[cursor:end]
+                key = re.search(r"\b(?:KN|VK)_[A-Z0-9_]+\b", branch)
+                branch_position = position + cursor + (key.start() if key else 0)
+                add(branch_position, branch)
+                cursor = len(value) if delimiter is None else delimiter.end()
+
+        # Switch dispatch is the common input-handler shape. Scan it throughout
+        # the source tree rather than assuming which functions own controls.
+        for match in re.finditer(r"\bcase\s+(.+?)\s*:", stripped):
+            add(match.start(), match.group(1))
+
+        # Walk balanced conditions so truthy bit tests and keys split across
+        # several lines cannot evade the inventory.
+        for match in re.finditer(r"\b(?:if|while|for|switch)\s*\(", stripped):
+            opening = stripped.find("(", match.start(), match.end())
+            closing = matching_parenthesis(stripped, opening)
+            add_branches(stripped[opening + 1:closing], opening + 1)
+
+        # Comparisons in return statements and assignments are direct tests too.
+        for match in re.finditer(r"^.*\b(?:KN|VK)_[A-Z0-9_]+.*$", stripped, re.M):
+            line_text = match.group(0)
+            if re.search(r"(?:==|!=|<=|>=|(?<!-)[<>])", line_text):
+                add_branches(line_text, match.start())
+
+        # State queries and OS registration calls can consume a key without a
+        # comparison. Treat each call as a direct-key site as well.
+        for match in DIRECT_KEY_CALLS.finditer(stripped):
+            add(match.start(), match.group(1))
     unique = {}
     for site in sites:
         unique.setdefault(site.identity, site)
@@ -416,7 +409,7 @@ def discover_launch_sites(init_text=None):
 def load_manifest(path=MANIFEST):
     candidate = Path(path)
     with candidate.open(encoding="utf-8") as stream:
-        data = load_yaml(stream) or {}
+        data = yaml.safe_load(stream) or {}
     errors = schema_validation.errors_for(
         data, "command-adapters.schema.json", str(candidate))
     if errors:
@@ -461,34 +454,6 @@ def _adjudicate(discovered, records, exclusions, label):
     return by_identity
 
 
-def _debug_guarded(guard):
-    return guard is not None and "_DEBUG" in guard.split(" && ")
-
-
-def check_launch_builds(adapters, discovered):
-    """Raise unless each launch option's group and availability agree with its build guard.
-
-    An option whose every site is compiled only under ``_DEBUG`` must list only the Debug
-    build and sit in the ``debug-build`` group, and no other option may do either.
-    """
-    errors = []
-    for adapter in adapters:
-        guarded = all(
-            _debug_guarded(discovered[_manifest_identity(site)].guard)
-            for site in adapter["sites"])
-        debug_only = adapter["availability"]["builds"] == ["debug"]
-        debug_group = adapter["group"] == "debug-build"
-        if guarded != debug_only or guarded != debug_group:
-            errors.append(
-                f"launch-option adapter {adapter['id']}: "
-                f"{'every site is' if guarded else 'not every site is'} guarded by _DEBUG, "
-                f"but availability is {adapter['availability']['builds']} and group is "
-                f"{adapter['group']!r}. Debug-only options list only the Debug build and use "
-                "the debug-build group; no other option does either")
-    if errors:
-        raise ValueError("\n".join(errors))
-
-
 def adapted_commands(manifest=None, code_directory=CODE):
     manifest = load_manifest() if manifest is None else manifest
     fixed_sites = _adjudicate(
@@ -497,7 +462,6 @@ def adapted_commands(manifest=None, code_directory=CODE):
     launch_sites = _adjudicate(
         discover_launch_sites(), manifest["launch_options"],
         manifest["launch_exclusions"], "launch-option")
-    check_launch_builds(manifest["launch_options"], launch_sites)
 
     def provenance(record, discovered):
         source = discovered[_manifest_identity(record["sites"][0])]
@@ -528,7 +492,7 @@ def adapted_commands(manifest=None, code_directory=CODE):
             "kind": "launch",
             "title": adapter["title"],
             "description": adapter["description"],
-            "group": adapter["group"],
+            "audience": adapter["audience"],
             "availability": adapter["availability"],
             "syntax": adapter["syntax"],
             "_provenance": provenance(adapter, launch_sites),

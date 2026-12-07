@@ -8,15 +8,6 @@ when_omitted:
   value: none
 ---
 
-A structure whose type sets [`Factory=BuildingType`](/keys/factory/) can produce the named InfantryType as a [survivor](/systems/capture/#survivors). In the shipped rules that structure is the construction yard. Each survivor such a structure produces has a one-in-four chance of being this type. Every other survivor is the ordinary crew or technician type, and no other structure produces this type.
+The named InfantryType is offered on a one-in-four roll for each survivor a structure produces, and only for a structure whose own production kind is buildings — a construction yard in the shipped rules. Every other survivor falls through to the ordinary crew or technician type. That crew roll is the only place the value is read. It applies both to a destroyed structure and to a sold one, and a sale hands back at most one engineer however many survivors leave.
 
-The roll applies whether the structure is destroyed or sold, with two limits on a sale:
-
-- A sale hands back at most one engineer, however many survivors leave. Destruction has no such limit.
-- A structure whose type names an [`UndeploysInto`](/keys/undeploysinto/) vehicle produces no survivors when sold. The shipped construction yard names one, so selling it returns no engineer.
-
-A structure that has ever [changed hands](/systems/capture/#what-changes-hands) never produces this type for the rest of the match. A captured construction yard therefore never returns an engineer.
-
-:::danger[Name a type here if a buildings factory can be sold]
-With no type named, a destroyed structure produces no survivor on that one-in-four roll. Selling the structure crashes the game whenever the roll comes up. This applies to any [`Crewed=yes`](/keys/crewed/), `Factory=BuildingType` structure that names no `UndeploysInto` vehicle.
-:::
+A structure that has ever [changed hands](/systems/capture/#what-changes-hands) is excluded from the roll for the rest of the match, so a captured construction yard never returns an engineer.

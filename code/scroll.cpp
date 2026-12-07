@@ -57,13 +57,13 @@
 #include "overtype.h"
 #include "rules.h"
 #include "savestream.h"
-#include "sdl/sdlwindow.h"
 #include "suprtype.h"
 #include "surface.h"
 #include "tactical.h"
+#include "video.h"
 #include "vidscale.h"
 #include "waypoint.h"
-#include "windowevent.hh"
+#include "winstub.h"
 
 #include "special.hh"
 
@@ -90,6 +90,9 @@ static double _ScrollFraction = 0.0;
 static double _EdgeScrollRemainder = 0.0;
 static double _CoastRemainderX = 0.0;
 static double _CoastRemainderY = 0.0;
+
+static double _PointerScrollRemainderX = 0.0;
+static double _PointerScrollRemainderY = 0.0;
 
 
 /***********************************************************************************************
@@ -175,7 +178,7 @@ void ScrollClass::AI(KeyNumType &input, Point2D const & xy)
 /// <param name="fog">Receives whether the spot is covered by fog of war.</param>
 /// <param name="shadow">Receives whether the spot is covered by shroud.</param>
 /// <returns>bool; Does the point lie over the map?</returns>
-bool ScrollClass::Resolve_Point(Point2D const & point, Cell & cell, Coord & coord, ObjectClass * & object, bool & fog, bool & shadow)
+bool ScrollClass::Resolve_Point(Point2D const & view_point, Cell & cell, Coord & coord, ObjectClass * & object, bool & fog, bool & shadow)
 {
 	object = NULL;
 	cell = CELL_NONE;
@@ -183,10 +186,12 @@ bool ScrollClass::Resolve_Point(Point2D const & point, Cell & cell, Coord & coor
 	fog = false;
 	shadow = false;
 
-	if (point.X < 0 || point.Y < 0) {
+	if (view_point.X < 0 || view_point.Y < 0 ||
+		(Battlefield_Zoom_Is_Active() && (view_point.X >= TacticalRect.Width || view_point.Y >= TacticalRect.Height))) {
 		return(false);
 	}
 
+	Point2D const point = Battlefield_View_To_Map(view_point);
 	cell = (TacticalMap != NULL) ? TacticalMap->Pixel_To_Cell(point + TacticalRect.TopLeft) : CELL_NONE;
 	coord = (TacticalMap != NULL) ? TacticalMap->Pixel_To_Coord(point + TacticalRect.TopLeft) : COORD_NONE;
 
@@ -302,9 +307,11 @@ ActionType ScrollClass::What_Action(Cell const & cell, ObjectClass * object, boo
 
 		if (Map.IsPowerMode) {
 			action = ACTION_NO_TOGGLE_POWER;
-			if (object != NULL && object->Owner_HouseClass() != NULL && object->Owner_HouseClass()->Is_Player_Control() && object->RTTI == RTTI_BUILDING
-				&& ((BuildingClass *)object)->Can_Toggle_Power()) {
-				action = ACTION_TOGGLE_POWER;
+			if (object != NULL && object->Owner_HouseClass() != NULL && object->Owner_HouseClass()->Is_Player_Control() && object->RTTI == RTTI_BUILDING && object->Class_Of()->IsSelectable && !object->Considered_Vehicle()) {
+				BuildingTypeClass * bclass = ((BuildingClass *)object)->Class;
+				if (bclass->IsCanTogglePower && (bclass->Drain > 0 || bclass->IsPowered)) {
+					action = ACTION_TOGGLE_POWER;
+				}
 			}
 		}
 
@@ -345,7 +352,11 @@ ActionType ScrollClass::What_Action(Cell const & cell, ObjectClass * object, boo
 		if (Map.IsSellMode) {
 			if (object != NULL && object->Owner_HouseClass() != NULL && object->Owner_HouseClass()->Is_Player_Control() && object->Can_Demolish()) {
 				if (object->RTTI == RTTI_BUILDING) {
-					action = ACTION_SELL;
+					if (object->Considered_Vehicle()) {
+						action = ACTION_NO_SELL;
+					} else {
+						action = ACTION_SELL;
+					}
 				} else {
 					action = ACTION_SELL_UNIT;
 				}
@@ -356,7 +367,10 @@ ActionType ScrollClass::What_Action(Cell const & cell, ObjectClass * object, boo
 				*/
 				Coord coord = cell;
 				coord.Z = Map.Get_Height_GL(coord);
-				if (!Map.Is_Fogged(coord) && PlayerPtr->Can_Sell_Wall(cell)) {
+				if (!Map.Is_Shrouded(coord) && !Map.Is_Fogged(coord) &&
+					Map[cell].Overlay != OVERLAY_NONE &&
+					OverlayTypes[Map[cell].Overlay]->IsWall &&
+					Map[cell].Owner != HOUSE_NONE && Houses[Map[cell].Owner]->Is_Player_Control()) {
 					action = ACTION_SELL;
 				} else {
 					action = ACTION_NO_SELL;
@@ -527,6 +541,61 @@ void ScrollClass::Scroll_Edge(Point2D const & point)
 }
 
 
+// A pointing device that scrolls the view itself, rather than by pulling a pointer toward
+// an edge, hands over an offset in the window's own pixels. The frame may be drawn scaled,
+// so the offset is measured across the same conversion a position goes through, and the
+// part of a pixel that does not survive the conversion is carried rather than dropped.
+static void Pointer_Scroll_AI(bool apply)
+{
+	int windowx = 0;
+	int windowy = 0;
+
+	// The offset is taken whether it can be used or not, so that one held back through a
+	// dialog does not arrive afterward as a jump.
+	if (!Win_Pointer_Take_Scroll(windowx, windowy)) {
+		return;
+	}
+
+	if (!apply || !GameActive || !TacticalActive || TacticalMap == NULL) {
+		return;
+	}
+
+	/*
+	 * The offset is a distance rather than a position, so it is scaled directly. Converting
+	 * its two ends with Window_Point_To_Game instead would floor each of them, and the
+	 * fraction the remainder below exists to carry would be gone before it arrived: a device
+	 * polled thousands of times a second hands over a pixel or two at a time, every one of
+	 * which floors to no movement at all.
+	 */
+	VideoScaleInfo const & scale = Video_Get_Scale_Info();
+
+	if (scale.DestWidth <= 0 || scale.DestHeight <= 0) {
+		return;
+	}
+
+	double const scaledx = (double)windowx * (double)scale.GameWidth / (double)scale.DestWidth + _PointerScrollRemainderX;
+	double const scaledy = (double)windowy * (double)scale.GameHeight / (double)scale.DestHeight + _PointerScrollRemainderY;
+	int distx = (int)scaledx;
+	int disty = (int)scaledy;
+	_PointerScrollRemainderX = scaledx - distx;
+	_PointerScrollRemainderY = scaledy - disty;
+
+	if (distx > 0) {
+		Map.Scroll_Map(FACING_E, distx, true);
+	} else if (distx < 0) {
+		int distance = -distx;
+		Map.Scroll_Map(FACING_W, distance, true);
+	}
+
+	if (disty > 0) {
+		Map.Scroll_Map(FACING_S, disty, true);
+	} else if (disty < 0) {
+		int distance = -disty;
+		Map.Scroll_Map(FACING_N, distance, true);
+	}
+}
+
+
 /// <summary>Handles the mouse tracking for the tactical map.
 /// This routine is called on every input poll. It feeds the current mouse position to the map as
 /// a held drag, a coast scroll, or a plain hover that keeps the action cursor up to date, and
@@ -540,6 +609,8 @@ void ScrollClass::Scroll_AI(void)
 	}
 	_LastScrollPollTime = now;
 
+	Pointer_Scroll_AI(!IgnoreInput);
+
 	if (!IgnoreInput) {
 		Point2D tacti = TacticalRect.Top_Left();
 		Point2D mouse = MouseCursor->Get_Mouse_Point();
@@ -547,7 +618,7 @@ void ScrollClass::Scroll_AI(void)
 
 		if (IsMouseDown == true) {
 			if (Keyboard->Down(KN_LMOUSE)) {
-				Map.Mouse_Left_Held(point);
+				Map.Mouse_Left_Held(Battlefield_View_To_Map(point));
 			} else if (Keyboard->Down(KN_RMOUSE)) {
 				Map.Scroll_Coast(point);
 			}
@@ -591,11 +662,13 @@ bool ScrollClass::Is_Scrolling(void) const
 
 
 /// <summary>
-/// Turns mouse button events, with positions in frame coordinates, into tactical map actions.
-/// A drag keeps the mouse capture so it survives the cursor leaving the window. Events are
-/// dropped while the map is inactive or input is ignored.
+/// Handles the mouse messages that drive the tactical map.
+/// This routine is called from the main window procedure. It turns raw button presses and
+/// releases into tactical map actions, and takes and releases the mouse capture so that a
+/// drag survives the cursor leaving the window. Messages arriving while the game is not
+/// running, or while input is being ignored, are quietly dropped.
 /// </summary>
-void ScrollClass::Handle_Window_Event(WindowEvent const & event)
+void ScrollClass::Message_Handler(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam)
 {
 	if (!TacticalActive) {
 		return;
@@ -621,7 +694,7 @@ void ScrollClass::Handle_Window_Event(WindowEvent const & event)
 		return;
 	}
 
-	if (IgnoreInput && event.Type != WINDOW_EVENT_CAPTURE_LOST) {
+	if (IgnoreInput && message != WM_CAPTURECHANGED) {
 		return;
 	}
 
@@ -632,60 +705,67 @@ void ScrollClass::Handle_Window_Event(WindowEvent const & event)
 	bool			shadow;						// is the cell in shadow or not
 	Point2D			point;						/// click position relative to the tactical view
 
-	bool const press = (event.Type == WINDOW_EVENT_MOUSE_DOWN);
-	bool const release = (event.Type == WINDOW_EVENT_MOUSE_UP);
+	switch (message) {
 
-	if (event.Type == WINDOW_EVENT_CAPTURE_LOST) {
-		if (IsMouseDown == true) {
-			Abort_Drag_Select();
-		}
+		case WM_LBUTTONDOWN:
+			if (IsMouseDown == false) {
 
-	} else if (press && event.Button == WINDOW_BUTTON_LEFT) {
-		if (IsMouseDown == false) {
+				POINTS pts = MAKEPOINTS(lParam);
+				point.X = pts.x - TacticalRect.X;
+				point.Y = pts.y - TacticalRect.Y;
 
-			point.X = event.X - TacticalRect.X;
-			point.Y = event.Y - TacticalRect.Y;
-
-			if (Resolve_Point(point, cell, coord, object, fog, shadow)) {
-				Map.Mouse_Left_Up(cell, shadow, object, What_Action(cell, object, true));
-				Map.Mouse_Left_Press(point);
-				Main_Window_Capture_Mouse(true);
-				IsMouseDown = true;
+				if (Resolve_Point(point, cell, coord, object, fog, shadow)) {
+					Map.Mouse_Left_Up(cell, shadow, object, What_Action(cell, object, true));
+					Map.Mouse_Left_Press(Battlefield_View_To_Map(point));
+					SetCapture(MainWindow);
+					IsMouseDown = true;
+				}
 			}
-		}
+			break;
 
-	} else if (release && event.Button == WINDOW_BUTTON_LEFT) {
-		if (IsMouseDown == true) {
+		case WM_LBUTTONUP:
+			if (IsMouseDown == true) {
 
-			point.X = event.X - TacticalRect.X;
-			point.Y = event.Y - TacticalRect.Y;
+				POINTS pts = MAKEPOINTS(lParam);
+				point.X = pts.x - TacticalRect.X;
+				point.Y = pts.y - TacticalRect.Y;
 
-			Resolve_Point(point, cell, coord, object, fog, shadow);
-			Map.Mouse_Left_Release(coord, cell, object, What_Action(cell, object, false));
-			IsMouseDown = false;
-			Main_Window_Capture_Mouse(false);
-		}
-
-	} else if (press && event.Button == WINDOW_BUTTON_RIGHT) {
-		if (IsMouseDown == false) {
-
-			point.X = event.X - TacticalRect.X;
-			point.Y = event.Y - TacticalRect.Y;
-
-			if (Resolve_Point(point, cell, coord, object, fog, shadow)) {
-				Map.Mouse_Right_Press(point);
-				Main_Window_Capture_Mouse(true);
-				IsMouseDown = true;
+				Resolve_Point(point, cell, coord, object, fog, shadow);
+				Map.Mouse_Left_Release(coord, cell, object, What_Action(cell, object, false));
+				IsMouseDown = false;
+				ReleaseCapture();
 			}
-		}
+			break;
 
-	} else if (release && event.Button == WINDOW_BUTTON_RIGHT) {
-		if (IsMouseDown == true) {
-			Map.Mouse_Right_Release(point);
-			BASECLASS::Abort_Drag_Select();
-			IsMouseDown = false;
-			Main_Window_Capture_Mouse(false);
-		}
+		case WM_RBUTTONDOWN:
+			if (IsMouseDown == false) {
+
+				POINTS pts = MAKEPOINTS(lParam);
+				point.X = pts.x - TacticalRect.X;
+				point.Y = pts.y - TacticalRect.Y;
+
+				if (Resolve_Point(point, cell, coord, object, fog, shadow)) {
+					Map.Mouse_Right_Press(point);
+					SetCapture(MainWindow);
+					IsMouseDown = true;
+				}
+			}
+			break;
+
+		case WM_RBUTTONUP:
+			if (IsMouseDown == true) {
+				Map.Mouse_Right_Release(point);
+				BASECLASS::Abort_Drag_Select();
+				IsMouseDown = false;
+				ReleaseCapture();
+			}
+			break;
+
+		case WM_CAPTURECHANGED:
+			if (((HWND &)lParam) != MainWindow && IsMouseDown == true) {
+				Abort_Drag_Select();
+			}
+			break;
 	}
 }
 
@@ -775,9 +855,11 @@ void ScrollClass::Scroll_Coast(Point2D const & point)
 					distx = abs(int((double)posx * (12.0 / (double)(Options.ScrollRate + 1))));
 					disty = abs(int((double)posy * (12.0 / (double)(Options.ScrollRate + 1))));
 					if (distx + disty > 0) {
-						Point2D pt(RightPressPoint.X + TacticalRect.X, RightPressPoint.Y + TacticalRect.Y);
-						Game_Point_To_Window(pt);
-						Main_Window_Warp_Cursor(pt.X, pt.Y);
+						POINT pt;
+						pt.x = RightPressPoint.X + TacticalRect.X;
+						pt.y = RightPressPoint.Y + TacticalRect.Y;
+						Game_Point_To_Screen(pt);
+						SetCursorPos(pt.x, pt.y);
 					}
 					break;
 
@@ -787,9 +869,11 @@ void ScrollClass::Scroll_Coast(Point2D const & point)
 					distx = abs(int((double)posx * (12.0 / (double)(Options.ScrollRate + 1))));
 					disty = abs(int((double)posy * (12.0 / (double)(Options.ScrollRate + 1))));
 					if (distx + disty > 0) {
-						Point2D pt(RightPressPoint.X + TacticalRect.X, RightPressPoint.Y + TacticalRect.Y);
-						Game_Point_To_Window(pt);
-						Main_Window_Warp_Cursor(pt.X, pt.Y);
+						POINT pt;
+						pt.x = RightPressPoint.X + TacticalRect.X;
+						pt.y = RightPressPoint.Y + TacticalRect.Y;
+						Game_Point_To_Screen(pt);
+						SetCursorPos(pt.x, pt.y);
 					}
 					break;
 			}
@@ -882,5 +966,8 @@ void ScrollClass::Abort_Drag_Select(void)
 {
 	BASECLASS::Abort_Drag_Select();
 	IsMouseDown = false;
-	Main_Window_Capture_Mouse(false);
+	HWND hwnd = GetCapture();
+	if (hwnd == MainWindow) {
+		ReleaseCapture();
+	}
 }

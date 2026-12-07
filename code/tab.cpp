@@ -278,13 +278,18 @@ void TabClass::AI(KeyNumType &input, Point2D const & xy)
 		}
 	}
 
+	Update_Credits_Tab();
+	BASECLASS::AI(input, xy);
+}
+
+void TabClass::Update_Credits_Tab()
+{
 	if (MoneyFlashTimer == 1) {
 		IsToRedraw = true;
 		Flag_To_Redraw();
 	}
 
 	Credits.AI();
-	BASECLASS::AI(input, xy);
 }
 
 

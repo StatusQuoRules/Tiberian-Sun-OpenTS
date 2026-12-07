@@ -52,6 +52,7 @@ class PowerClass : public RadarClass
 		virtual void Init_Clear(void) override;						// Clears all to known state
 		virtual void Draw_It(bool complete=false) override;
 		virtual void AI(KeyNumType &input, Point2D const & xy) override;
+		void Update_Power_Bar();
 		void Flash_Power(void);
 
 		virtual void Init_For_House(void) override;

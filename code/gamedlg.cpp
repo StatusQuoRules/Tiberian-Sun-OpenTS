@@ -35,10 +35,24 @@
 
 #include "gamedlg.h"
 
+#include "_map.h"
+#include "_tooltip.h"
+#include "cctooltip.h"
+#include "data.h"
 #include "dbgprint.h"
+#include "audio/audioengine.h"
 #include "globals.h"
+#include "init.h"
 #include "language/language.h"
-#include "ui/screens/gamectrl/uigamectrl.h"
+#include "queue.h"
+#include "session.h"
+#include "techno.h"
+#include "ui/uigamecontrols.h"
+
+#include "special.hh"
+
+#include <string>
+#include <vector>
 
 int GameSpeedNames[OptionsClass::MAX_SPEED_SETTING] = {
 	TXT_SLOWEST,
@@ -73,11 +87,29 @@ int GameDifficultyNames[OptionsClass::MAX_DIFFICULTY_SETTING] = {
 };
 
 
+/***********************************************************************************************
+ * OptionsClass::Process -- Handles all the options graphic interface.                         *
+ *                                                                                             *
+ *    This routine is the main control for the visual representation of the options            *
+ *    screen. It handles the visual overlay and the player input.                              *
+ *                                                                                             *
+ * INPUT:   none                                                                               *
+ * OUTPUT:  none                                                                               *
+ * WARNINGS:   none                                                                            *
+ * HISTORY:                                                                                    *
+ *   12/31/1994 MML : Created.                                                                 *
+ *=============================================================================================*/
 void GameControlsClass::Dialog(void)
 {
 	DebugString("GameControls: GameSpeed = %d, ScrollRate = %d, Detail = %d\n", Options.GameSpeed, Options.ScrollRate, Options.DetailLevel);
 
-	UI_Game_Controls_Dialog();
+	UIGameControlsPresenterClass screen;
+	screen.Refresh();
+
+	if (UI_Game_Controls_Screen(screen).Outcome != UIResult::OUTCOME_FAILED_TO_OPEN && screen.Commits()) {
+		screen.Apply();
+		Options.Save_Settings();
+	}
 
 	DebugString("GameControls: GameSpeed = %d, ScrollRate = %d, Detail = %d\n", Options.GameSpeed, Options.ScrollRate, Options.DetailLevel);
 }

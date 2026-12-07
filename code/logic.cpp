@@ -34,6 +34,8 @@
  * - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - - */
 
 #include "always.h"
+#include "chaos.h"
+#include "kane.h"
 
 #include "logic.h"
 
@@ -132,7 +134,7 @@ void LogicClass::Debug_Dump(MonoClass * mono) const
 	mono->Set_Cursor(1, 21);mono->Printf("%3d", TriggerTypes.Count());
 	mono->Set_Cursor(1, 22);mono->Printf("%3d", Factories.Count());
 
-	SpareTicks = std::min((int)SpareTicks, 1000);
+	SpareTicks = std::min((int)SpareTicks, (int)TIMER_SECOND);
 
 	/*
 	**	CPU utilization record.
@@ -140,7 +142,7 @@ void LogicClass::Debug_Dump(MonoClass * mono) const
 	mono->Sub_Window(15, 1, 6, 11);
 	mono->Scroll();
 	mono->Set_Cursor(0, 10);
-	mono->Printf("%3d%%", ((1000-SpareTicks)*100) / 1000);
+	mono->Printf("%3d%%", ((TIMER_SECOND-SpareTicks)*100) / TIMER_SECOND);
 
 	/*
 	**	Update the frame rate log.
@@ -349,6 +351,8 @@ void LogicClass::AI(void)
 	SpotLightClass::Update_All();
 	LaserDrawClass::Update_All();
 	IonStormClass::AI();
+	V29ChaosClass::AI();
+	KaneQuotesClass::AI();
 	LightSourceClass::Process_Lighting(6);
 	EMPulseClass::Update_All();
 	Map.Terrain_Deformation_AI();

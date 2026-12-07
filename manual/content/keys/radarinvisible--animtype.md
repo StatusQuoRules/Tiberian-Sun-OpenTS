@@ -7,3 +7,5 @@ when_omitted:
   kind: value
   value: "yes"
 ---
+
+An AnimType starts with the flag already set, which changes nothing while nothing consults it.

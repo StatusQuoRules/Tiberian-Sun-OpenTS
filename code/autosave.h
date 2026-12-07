@@ -19,8 +19,8 @@ class AutosaveClass
 {
 	public:
 
-		// One ring per kind of game. The client reads a slot back as a single digit.
-		static constexpr int SLOT_COUNT = 5;
+		// One ring per kind of game.
+		static constexpr int SLOT_COUNT = 20;
 
 		enum class KindType {
 			Campaign,

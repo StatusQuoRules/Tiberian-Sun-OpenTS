@@ -7,18 +7,10 @@ when_omitted:
   value: "no"
 ---
 
-A sensor array marks every cell within [`CloakRadiusInCells`](/keys/cloakradiusincells/) of it as sensed for its owner. That house sees cloaked objects and fully faded enemy structures on a sensed cell as shadowy outlines, and can target the cloaked objects. [What sensing changes](/systems/cloaking/#what-sensing-changes) lists the full effect.
+Coverage is stamped in one pass over every cell within [`CloakRadiusInCells`](/keys/cloakradiusincells/) the first time the structure comes online, and only while it is operational — an array that opens while the shutdown test holds it out of service marks nothing. It is lifted when the structure is taken off the map, and lifting it makes every other operational array re-mark its own cells so that overlapping coverage is not lost with it.
 
-The array marks its cells at these times, each only if the array is [operational](/systems/power/#defenses) then:
+Marking a cell reveals a cloaked object standing on it to the array's house, and a fully faded enemy structure on a marked cell is made visible again as a shadowy outline.
 
-- when its construction finishes and it first opens;
-- when it is captured, for the new owner;
-- whenever any house's cloak generator finishes growing its field.
-
-An array that is not operational when it opens therefore marks nothing until a cloak field next finishes growing. On a map without cloak generators it never marks its cells, even after its power returns, unless it is captured while operational.
-
-Coverage is lifted only when the array is taken off the map or captured. Capturing moves the coverage: the old owner stops sensing the cells, and the new owner senses them at once if the array is operational. A cell that another array of the same house also covers stays sensed.
-
-:::caution[Power loss does not lift coverage]
-A [cloak generator](/keys/cloakgenerator/)'s field collapses when its base runs short of power, but an array keeps every cell it has marked through a power shortfall, a stun or being switched off. Those conditions matter only to an array that has not marked its cells yet.
+:::caution[A shortfall does not lift sensor coverage]
+Unlike a [cloak generator](/keys/cloakgenerator/), which collapses its field the moment the base runs short of power, an array keeps every cell it has already marked; coverage is given up only when the structure is taken off the map. What low power costs it is the refresh — the re-marking that runs when a cloak field finishes growing, or when another array gives up its cells, skips an array that is switched off, stunned or short of power.
 :::

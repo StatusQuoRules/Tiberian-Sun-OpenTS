@@ -1,0 +1,187 @@
+body.nod-menu
+{
+	background-color: #100a0b;
+	decorator: vertical-gradient(#41171a #100a0b);
+}
+
+#dialog
+{
+	left: 6%;
+	top: 50%;
+	margin-top: -214.5dp;
+	width: 247dp;
+	/* V32: 37dp taller for the Campaign Mods button. */
+	height: 429dp;
+}
+
+#menu-title
+{
+	position: absolute;
+	left: 26dp;
+	top: 18dp;
+	width: 195dp;
+	height: 38dp;
+	color: #ff6250;
+	font-size: 25dp;
+	font-weight: bold;
+	border-bottom: 1dp #8b342b;
+}
+
+.button
+{
+	left: 26dp;
+	width: 195dp;
+	height: 29dp;
+	line-height: 27dp;
+}
+
+#campaign    { top: 70dp; }
+#missions    { top: 107dp; }
+#mods        { top: 144dp; }
+#load        { top: 181dp; }
+#multiplayer { top: 218dp; }
+#roam        { top: 255dp; }
+#intro       { top: 292dp; }
+#options     { top: 329dp; }
+#exit        { top: 366dp; }
+
+.roam-nod  { top: 70dp; }
+.roam-gdi  { top: 107dp; }
+.roam-back { top: 144dp; }
+
+@media (max-aspect-ratio: 4/3)
+{
+	#dialog { left: 4%; }
+}
+
+
+/* ---------------------------------------------------------------------------------------
+   V32: Westwood-style dressing, all drawn in code (generated textures from
+   tools/make-menu-art.py, no game or EA art). Chunky bevelled gunmetal frame with rivets,
+   glowing title, bevelled steel buttons with Tiberium-green hover and pressed states,
+   a Tiberium glow and vignette over the backdrop, and faint CRT scanlines.
+   --------------------------------------------------------------------------------------- */
+#tibglow
+{
+	position: absolute;
+	left: -18%;
+	top: 35%;
+	width: 75%;
+	height: 90%;
+	pointer-events: none;
+	decorator: image(menu-tibglow.png fill);
+}
+
+#vignette,
+#scanlines
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	width: 100%;
+	height: 100%;
+	pointer-events: none;
+}
+
+#vignette  { decorator: image(menu-vignette.png fill); }
+#scanlines { decorator: image(menu-scanlines.png repeat); }
+
+body.nod-menu #dialog.panel
+{
+	border-width: 5dp;
+	border-color: #aab0b8 #26282c #17181b #8f959d;
+	border-radius: 0;
+	background-color: #1d1f23;
+	decorator: image(menu-steel.png repeat) padding-box;
+}
+
+.rivet
+{
+	position: absolute;
+	width: 7dp;
+	height: 7dp;
+	border-radius: 4dp;
+	border: 1dp #0c0d0f;
+	decorator: vertical-gradient(#e2e6ea #4a4f56);
+	pointer-events: none;
+}
+
+#rivet-tl { left: 5dp;   top: 5dp; }
+#rivet-tr { left: 225dp; top: 5dp; }
+#rivet-bl { left: 5dp;   top: 407dp; }
+#rivet-br { left: 225dp; top: 407dp; }
+
+body.nod-menu #menu-title
+{
+	top: 12dp;
+	height: 32dp;
+	line-height: 32dp;
+	text-align: center;
+	font-size: 26dp;
+	color: #ff6a4a;
+	border-bottom: 0;
+	font-effect: outline(1dp #2a0805), glow(1dp 7dp #ff2e1299);
+}
+
+#menu-sub
+{
+	position: absolute;
+	left: 26dp;
+	top: 44dp;
+	width: 195dp;
+	height: 12dp;
+	line-height: 12dp;
+	text-align: center;
+	font-family: LatoLatin;
+	font-size: 9dp;
+	letter-spacing: 2dp;
+	color: #9dffb4;
+	font-effect: glow(0dp 4dp #39ff6a90);
+}
+
+#glowline
+{
+	position: absolute;
+	left: 18dp;
+	top: 59dp;
+	width: 211dp;
+	height: 2dp;
+	pointer-events: none;
+	decorator: horizontal-gradient(#123d1f #5dff8a);
+}
+
+body.nod-menu #dialog .button
+{
+	border-width: 2dp;
+	border-color: #bcc2ca #2c2e32 #1b1c1f #a0a6ae;
+	border-radius: 0;
+	background-color: #3a3e44;
+	decorator: vertical-gradient(#62686f #2a2d32);
+	color: #eef3f5;
+	font-effect: shadow(1dp 1dp #000000);
+}
+
+body.nod-menu #dialog .button:hover,
+body.nod-menu #dialog .button:focus
+{
+	border-color: #d9ffe2 #1d3a25 #10231a #b2f0c0;
+	decorator: vertical-gradient(#3f7550 #13281a);
+	color: #f0fff3;
+	font-effect: shadow(1dp 1dp #000000), glow(0dp 5dp #39ff6aa0);
+}
+
+body.nod-menu #dialog .button:active
+{
+	border-color: #0f1012 #9fe8b0 #c8f5d2 #18291e;
+	decorator: vertical-gradient(#10221a #2e5a3c);
+	color: #c9ffd6;
+}
+
+body.nod-menu #dialog .button.disabled,
+body.nod-menu #dialog .button.disabled:hover
+{
+	color: #80868c;
+	border-color: #5a5f66 #26282c #1b1c1f #50555c;
+	decorator: vertical-gradient(#3a3d42 #24262a);
+	font-effect: none;
+}

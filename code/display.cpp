@@ -108,6 +108,7 @@
 #include "building.h"
 #include "builtype.h"
 #include "bullettype.h"
+#include "cctooltip.h"
 #include "cell.h"
 #include "conquer.h"
 #include "convert.h"
@@ -140,7 +141,6 @@
 #include "tag.h"
 #include "tagtype.h"
 #include "terrtype.h"
-#include "uitooltip.h"
 #include "unittype.h"
 #include "vein.h"
 #include "vector3.h"
@@ -362,6 +362,7 @@ void DisplayClass::Set_View_Dimensions(Rect const & dimensions)
 {
 	DebugString("Set_View_Dimensions(%d,%d,%d,%d)\n", dimensions.X, dimensions.Y, dimensions.Width, dimensions.Height);
 
+	Reset_Battlefield_Zoom();
 	TacticalRect = dimensions;
 
 	if (TacticalMap != NULL) {
@@ -403,7 +404,6 @@ void DisplayClass::Set_View_Dimensions(Rect const & dimensions)
 		tooltip.ID = 500;
 		tooltip.Text = TXT_NONE;
 		tooltip.Region = TacticalRect;
-		tooltip.TracksPointer = true;
 		ToolTips->Remove(500);
 		ToolTips->Add(&tooltip);
 	}
@@ -547,23 +547,7 @@ bool DisplayClass::Passes_Proximity_Check(ObjectTypeClass const * object, Houses
 		return(true);
 	}
 
-	return(Is_Anchored_Placement((BuildingTypeClass const *)object, Houses[house], trycell));
-}
-
-
-/// <summary>
-/// Reports whether a building placed with its top corner at the given cell would stand within
-/// its <c>Adjacent=</c> distance of the house's base. A wall may also join the house's walls,
-/// and an upgrade may be placed on a building of the house that accepts it.
-/// </summary>
-bool DisplayClass::Is_Anchored_Placement(BuildingTypeClass const * building, HouseClass const * house, Cell const & trycell)
-{
-	if (!building->PowersUpBuilding.empty()) {
-		ObjectClass const * host = Map.Cell_Object(trycell, Point2D(0, 0));
-		if (host != NULL && host->RTTI == RTTI_BUILDING && ((BuildingClass const *)host)->Can_Upgrade(building, house)) {
-			return(true);
-		}
-	}
+	BuildingTypeClass const * building = (BuildingTypeClass const *)object;
 
 	int height = building->Height();
 	int width = building->Width();
@@ -601,7 +585,7 @@ bool DisplayClass::Is_Anchored_Placement(BuildingTypeClass const * building, Hou
 				//BG: Modified so only walls can be placed next to walls - buildings can't.
 				if (building->IsWall) {
 
-					if (cellptr->Owner == house->HeapID) {
+					if (cellptr->Owner == house) {
 						retval = true;
 						//break;
 					}
@@ -610,7 +594,7 @@ bool DisplayClass::Is_Anchored_Placement(BuildingTypeClass const * building, Hou
 				BuildingClass * newbase = cellptr->Cell_Building();
 
 				// we've found a building...
-				if (newbase != NULL && Is_Adjacency_Anchor(newbase, house)) {
+				if (newbase != NULL && Is_Adjacency_Anchor(newbase, Houses[house])) {
 					retval = true;
 					//break;
 				}
@@ -656,16 +640,8 @@ bool DisplayClass::Passes_Shroud_Check(ObjectTypeClass const * object, HousesTyp
 		return(true);
 	}
 
-	return(Is_Unshrouded_Placement((BuildingTypeClass const *)object, Houses[house], trycell));
-}
+	BuildingTypeClass const * building = (BuildingTypeClass const *)object;
 
-
-/// <summary>
-/// Reports whether a building placed with its top corner at the given cell would avoid the
-/// house's shroud. A building that lays its own tile may be placed into the shroud.
-/// </summary>
-bool DisplayClass::Is_Unshrouded_Placement(BuildingTypeClass const * building, HouseClass const * house, Cell const & trycell)
-{
 	int height = building->Height();
 	int width = building->Width();
 
@@ -677,7 +653,7 @@ bool DisplayClass::Is_Unshrouded_Placement(BuildingTypeClass const * building, H
 			Coord coord = Coord(Cell(x, y));
 			coord.Z = Map.Get_Height_GL(coord);
 
-			if (Map.Is_Shrouded(coord, house)) {
+			if (Map.Is_Shrouded(coord)) {
 				if (building->ToTile == NULL) {
 					return(false);
 				}
@@ -1057,101 +1033,41 @@ bool DisplayClass::Scroll_Map(FacingType facing, int & distance, bool really)
  *=============================================================================================*/
 bool DisplayClass::Map_Cell(Cell const & cell, HouseClass * house)
 {
-	return(Uncover_Cell(cell, house, true, true));
-}
-
-
-/// <summary>
-/// Lifts the fog from a cell for a house, leaving the shroud as it is.
-/// </summary>
-/// <returns>bool; Did anything change for that house?</returns>
-bool DisplayClass::Fog_Map_Cell(Cell const & cell, HouseClass * house)
-{
-	return(Uncover_Cell(cell, house, false, true));
-}
-
-
-/// <summary>
-/// Lifts the shroud from a cell for a house, leaving the fog as it is.
-/// </summary>
-/// <returns>bool; Did anything change for that house?</returns>
-bool DisplayClass::Shadow_Map_Cell(Cell const & cell, HouseClass * house)
-{
-	return(Uncover_Cell(cell, house, true, false));
-}
-
-
-/// <summary>
-/// Uncovers a cell for a house from the shroud, the fog, or both. The frames, redraw flags,
-/// radar and fogged stand-ins of the local view follow only the local player's house.
-/// </summary>
-/// <returns>bool; Did anything change for that house?</returns>
-bool DisplayClass::Uncover_Cell(Cell const & cell, HouseClass * house, bool shroud, bool fog)
-{
 	CellClass * cellptr = &(*this)[cell];
-	bool const view = (house == PlayerPtr);
 
-	bool wasfogged = !cellptr->IsFogMapped[house];
-	bool changed = (shroud && !cellptr->IsMapped[house]) || (fog && !cellptr->IsFogMapped[house]);
+	bool wasfogged = cellptr->IsFogMapped == false;
+	bool changed = !cellptr->IsFogMapped || !cellptr->IsMapped;
 	bool newlymapped = changed;
-	bool redraw = false;
-	int oldshadow = shroud ? TacticalMap->Cell_Shadow(cell, false, house) : 0;
-	int oldfog = fog ? TacticalMap->Cell_Shadow(cell, true, house) : 0;
 
-	auto refresh_frames_around = [&](Cell const & center, bool isfog) {
-		for (FacingType dir = FACING_FIRST; dir < FACING_COUNT; dir++) {
-			CellClass * around = &(*this)[Adjacent_Cell(center, dir)];
-			char frame = (char)TacticalMap->Cell_Shadow(around->CellID, isfog, house);
-			char & cached = isfog ? around->FogFrame : around->ShadowFrame;
-			if (frame != cached) {
-				cached = frame;
-				TacticalMap->Flag_Cell(*around);
-			}
-		}
-	};
+	cellptr->IsToFog = false;
 
 	/*
 	**	Mark the cell as being mapped. This must be done first because
 	**	if the IsVisible flag must be set, then it might affect the
 	**	adjacent cell processing.
 	*/
-	if (fog) {
-		cellptr->IsToFog.Clear(house);
-		cellptr->IsFogMapped.Set(house);
+	cellptr->IsFogMapped = true;
+	cellptr->IsMapped = true;
+
+	signed char sframe = TacticalMap->Cell_Shadow(cell, false);
+	if (sframe != cellptr->ShadowFrame) {
+		changed = true;
+		cellptr->ShadowFrame = sframe;
 	}
-	if (shroud) {
-		cellptr->IsMapped.Set(house);
+	if (cellptr->ShadowFrame == -1) {
+		cellptr->IsVisible = true;
 	}
 
-	if (shroud) {
-		char sframe = (char)TacticalMap->Cell_Shadow(cell, false, house);
-		if (sframe != oldshadow) {
-			changed = true;
-		}
-		if (view && sframe != cellptr->ShadowFrame) {
-			redraw = true;
-			cellptr->ShadowFrame = sframe;
-		}
-		if (sframe == -1) {
-			cellptr->IsVisible.Set(house);
-		}
+	signed char fframe = TacticalMap->Cell_Shadow(cell, true);
+	if (fframe != cellptr->FogFrame) {
+		changed = true;
+		cellptr->FogFrame = fframe;
+	}
+	if (cellptr->FogFrame == -1) {
+		cellptr->IsFogVisible = true;
 	}
 
-	if (fog) {
-		char fframe = (char)TacticalMap->Cell_Shadow(cell, true, house);
-		if (fframe != oldfog) {
-			changed = true;
-		}
-		if (view && fframe != cellptr->FogFrame) {
-			redraw = true;
-			cellptr->FogFrame = fframe;
-		}
-		if (fframe == -1) {
-			cellptr->IsFogVisible.Set(house);
-		}
-	}
-
-	if (view && (changed || redraw)) {
+	if (changed) {
 		TacticalMap->Flag_Cell(*cellptr);
 	}
 
@@ -1163,59 +1079,269 @@ bool DisplayClass::Uncover_Cell(Cell const & cell, HouseClass * house, bool shro
 	**	all is ok.
 	*/
 	for (FacingType dir = FACING_FIRST; dir < FACING_COUNT; dir++) {
+		int	shadow;
+		int fog;
+
 		Cell c = Adjacent_Cell(cell, dir);
-		if (c == cell) continue;
 		CellClass * cptr = &(*this)[c];
 
-		if (shroud && !cptr->IsVisible[house]) {
-			int shadow = TacticalMap->Cell_Shadow(c, false, house);
+		if (c != cell && !cptr->IsVisible) {
+			shadow = TacticalMap->Cell_Shadow(c, false);
 
 			if (shadow == -1) {
-				if (!cptr->IsMapped[house]) {
-					Uncover_Cell(c, house, shroud, fog);
+				if (!cptr->IsMapped) {
+					Map_Cell(c, house);
 				} else {
-					cptr->IsVisible.Set(house);
-					if (view) {
-						TacticalMap->Flag_Cell(*cptr);
-						refresh_frames_around(c, false);
+					cptr->IsVisible = true;
+					TacticalMap->Flag_Cell(*cptr);
+					for (FacingType dir2 = FACING_FIRST; dir2 < FACING_COUNT; dir2++) {
+						Cell cc = Adjacent_Cell(c, dir2);
+						CellClass * scptr = &(*this)[cc];
+						signed char sframe = TacticalMap->Cell_Shadow(cc, false);
+						if (sframe != scptr->ShadowFrame) {
+							scptr->ShadowFrame = sframe;
+							TacticalMap->Flag_Cell(*scptr);
+						}
 					}
 				}
-			} else if (shadow != -2 && !cptr->IsMapped[house]) {
-				Uncover_Cell(c, house, shroud, fog);
-			} else if (view && shadow >= 0 && shadow != cptr->ShadowFrame) {
-				cptr->ShadowFrame = (char)shadow;
-				TacticalMap->Flag_Cell(*cptr);
+			} else {
+				if (shadow != -2 && !cptr->IsMapped) {
+					Map_Cell(c, house);
+				} else {
+					if (shadow >= 0 && shadow != cptr->ShadowFrame) {
+						cptr->ShadowFrame = shadow;
+						TacticalMap->Flag_Cell(*cptr);
+					}
+				}
 			}
 		}
 
-		if (fog && !cptr->IsFogVisible[house]) {
-			int fogframe = TacticalMap->Cell_Shadow(c, true, house);
+		if (c != cell && !cptr->IsFogVisible) {
+			fog = TacticalMap->Cell_Shadow(c, true);
 
-			if (fogframe == -1) {
-				if (!cptr->IsFogMapped[house]) {
-					Uncover_Cell(c, house, shroud, fog);
+			if (fog == -1) {
+				if (!cptr->IsFogMapped) {
+					Map_Cell(c, house);
 				} else {
-					cptr->IsFogVisible.Set(house);
-					if (view) {
-						TacticalMap->Flag_Cell(*cptr);
-						refresh_frames_around(c, true);
+					cptr->IsFogVisible = true;
+					TacticalMap->Flag_Cell(*cptr);
+					for (FacingType dir2 = FACING_FIRST; dir2 < FACING_COUNT; dir2++) {
+						Cell cc = Adjacent_Cell(c, dir2);
+						CellClass * fcptr = &(*this)[cc];
+						signed char fframe = TacticalMap->Cell_Shadow(cc, true);
+						if (fframe != fcptr->FogFrame) {
+							fcptr->FogFrame = fframe;
+							TacticalMap->Flag_Cell(*fcptr);
+						}
 					}
 				}
-			} else if (fogframe != -2 && !cptr->IsFogMapped[house]) {
-				Uncover_Cell(c, house, shroud, fog);
-			} else if (view && fogframe >= 0 && fogframe != cptr->FogFrame) {
-				cptr->FogFrame = (char)fogframe;
-				TacticalMap->Flag_Cell(*cptr);
+			} else {
+				if (fog != -2 && !cptr->IsFogMapped) {
+					Map_Cell(c, house);
+				} else {
+					if (fog >= 0 && fog != cptr->FogFrame) {
+						cptr->FogFrame = fog;
+						TacticalMap->Flag_Cell(*cptr);
+					}
+				}
 			}
 		}
 	}
 
-	if (changed && house->Is_Player_View()) {
+	if (changed) {
 		Map.Reveal_Nearby_Technos(cellptr, house, newlymapped);
 	}
 
-	if (view && fog && wasfogged && Scen->Special.IsFogOfWar) {
+	if (cellptr->IsFogMapped && wasfogged && Scen->Special.IsFogOfWar) {
 		cellptr->Unfog_Cell();
+	}
+
+	return(changed);
+}
+
+
+/// <summary>
+/// Marks the specified cell as no longer fogged.
+/// This is the fog of war counterpart to Shadow_Map_Cell. The cell is unfogged and the fog
+/// artwork of the adjacent cells is brought up to date, unfogging any neighbor whose fog
+/// piece would otherwise have no legal artwork.
+/// </summary>
+/// <param name="cell">The cell that is to be unfogged.</param>
+/// <param name="house">The player that is doing the unfogging.</param>
+/// <returns>bool; Was action taken to unfog this cell?</returns>
+bool DisplayClass::Fog_Map_Cell(Cell const & cell, HouseClass * house)
+{
+	CellClass * cellptr = &(*this)[cell];
+
+	bool wasfogged = cellptr->IsFogMapped == false;
+	bool changed = !cellptr->IsFogMapped;
+	bool newlymapped = changed;
+
+	cellptr->IsToFog = false;
+
+	/*
+	** Mark the cell as being mapped. This must be done first because
+	**	if the IsVisible flag must be set, then it might affect the
+	**	adjacent cell processing.
+	*/
+	cellptr->IsFogMapped = true;
+
+	signed char fframe = TacticalMap->Cell_Shadow(cell, true);
+	if (fframe != cellptr->FogFrame) {
+		changed = true;
+		cellptr->FogFrame = fframe;
+	}
+	if (cellptr->FogFrame == -1) {
+		cellptr->IsFogVisible = true;
+	}
+
+	if (changed) {
+		TacticalMap->Flag_Cell(*cellptr);
+	}
+
+	/*
+	**	Check out all adjacent cells to see if they need
+	**	to be mapped as well. This is necessary because of the
+	**	"unique" method of showing shadowed cells. Many combinations
+	**	are not allowed, and to fix this, just map the cells until
+	**	all is ok.
+	*/
+	for (int dir = FACING_FIRST; dir < FACING_COUNT; dir++) {
+		int fog;
+
+		Cell c = Adjacent_Cell(cell, (FacingType)dir);
+		CellClass * cptr = &(*this)[c];
+
+		if (c != cell && !cptr->IsFogVisible) {
+			fog = TacticalMap->Cell_Shadow(c, true);
+
+			if (fog == -1) {
+				if (!cptr->IsFogMapped) {
+					Fog_Map_Cell(c, house);
+				} else {
+					cptr->IsFogVisible = true;
+					TacticalMap->Flag_Cell(*cptr);
+					for (int dir2 = FACING_FIRST; dir2 < FACING_COUNT; dir2++) {
+						Cell cc = Adjacent_Cell(c, (FacingType)dir2);
+						CellClass * fcptr = &(*this)[cc];
+						signed char fframe = TacticalMap->Cell_Shadow(cc, true);
+						if (fframe != fcptr->FogFrame) {
+							fcptr->FogFrame = fframe;
+							TacticalMap->Flag_Cell(*fcptr);
+						}
+					}
+				}
+			} else {
+				if (fog != -2 && !cptr->IsFogMapped) {
+					Fog_Map_Cell(c, house);
+				} else {
+					if (fog >= 0 && fog != cptr->FogFrame) {
+						cptr->FogFrame = fog;
+						TacticalMap->Flag_Cell(*cptr);
+					}
+				}
+			}
+		}
+	}
+
+	if (changed) {
+		Map.Reveal_Nearby_Technos(cellptr, house, newlymapped);
+	}
+
+	if (cellptr->IsFogMapped && wasfogged && Scen->Special.IsFogOfWar) {
+		cellptr->Unfog_Cell();
+	}
+
+	return(changed);
+}
+
+
+/// <summary>
+/// Marks the specified cell as no longer shrouded.
+/// This routine reveals the cell to the player and brings the shadow artwork of the
+/// adjacent cells up to date. Any neighbor whose shadow piece would have no legal artwork
+/// is revealed as well, so that the edge of the shroud always draws correctly.
+/// </summary>
+/// <param name="cell">The cell that is to be revealed.</param>
+/// <param name="house">The player that is doing the revealing.</param>
+/// <returns>bool; Was action taken to reveal this cell?</returns>
+bool DisplayClass::Shadow_Map_Cell(Cell const & cell, HouseClass * house)
+{
+	CellClass * cellptr = &(*this)[cell];
+
+	/// Unused here -- unlike Map_Cell, this routine never unfogs the cell.
+	bool wasfogged = cellptr->IsFogMapped == false;
+
+	bool changed = !cellptr->IsMapped;
+	bool newlymapped = changed;
+
+	/*
+	**	Mark the cell as being mapped. This must be done first because
+	**	if the IsVisible flag must be set, then it might affect the
+	**	adjacent cell processing.
+	*/
+	cellptr->IsMapped = true;
+
+	signed char sframe = TacticalMap->Cell_Shadow(cell, false);
+	if (sframe != cellptr->ShadowFrame) {
+		changed = true;
+		cellptr->ShadowFrame = sframe;
+	}
+	if (cellptr->ShadowFrame == -1) {
+		cellptr->IsVisible = true;
+	}
+
+	if (changed) {
+		TacticalMap->Flag_Cell(*cellptr);
+	}
+
+	/*
+	**	Check out all adjacent cells to see if they need
+	**	to be mapped as well. This is necessary because of the
+	**	"unique" method of showing shadowed cells. Many combinations
+	**	are not allowed, and to fix this, just map the cells until
+	**	all is ok.
+	*/
+	for (FacingType dir = FACING_FIRST; dir < FACING_COUNT; dir++) {
+		int	shadow;
+
+		Cell c = Adjacent_Cell(cell, dir);
+		CellClass * cptr = &(*this)[c];
+
+		if (c != cell && !cptr->IsVisible) {
+			shadow = TacticalMap->Cell_Shadow(c, false);
+
+			if (shadow == -1) {
+				if (!cptr->IsMapped) {
+					Shadow_Map_Cell(c, house);
+				} else {
+					cptr->IsVisible = true;
+					TacticalMap->Flag_Cell(*cptr);
+					for (FacingType dir2 = FACING_FIRST; dir2 < FACING_COUNT; dir2++) {
+						Cell cc = Adjacent_Cell(c, dir2);
+						CellClass * scptr = &(*this)[cc];
+						signed char sframe = TacticalMap->Cell_Shadow(cc, false);
+						if (sframe != scptr->ShadowFrame) {
+							scptr->ShadowFrame = sframe;
+							TacticalMap->Flag_Cell(*scptr);
+						}
+					}
+				}
+			} else {
+				if (shadow != -2 && !cptr->IsMapped) {
+					Shadow_Map_Cell(c, house);
+				} else {
+					if (shadow >= 0 && shadow != cptr->ShadowFrame) {
+						cptr->ShadowFrame = shadow;
+						TacticalMap->Flag_Cell(*cptr);
+					}
+				}
+			}
+		}
+	}
+
+	if (changed) {
+		Map.Reveal_Nearby_Technos(cellptr, house, newlymapped);
 	}
 
 	return(changed);
@@ -1274,7 +1400,6 @@ ObjectClass * DisplayClass::Next_Object(ObjectClass * object) const
 	}
 
 	static LayerType _layers[] = {
-		LAYER_UNDERGROUND,
 		LAYER_GROUND,
 		LAYER_AIR,
 		LAYER_TOP
@@ -1326,8 +1451,7 @@ ObjectClass * DisplayClass::Prev_Object(ObjectClass * object)  const
 	static LayerType _layers[] = {
 		LAYER_TOP,
 		LAYER_AIR,
-		LAYER_GROUND,
-		LAYER_UNDERGROUND
+		LAYER_GROUND
 	};
 
 	for (int lindex = 0; lindex < ARRAY_SIZE(_layers); lindex++) {
@@ -2171,8 +2295,14 @@ void DisplayClass::Mouse_Left_Release(Coord const & coord, Cell const & cell, Ob
 	if (PendingObjectPtr) {
 
 		if (PendingObject->RTTI == RTTI_BUILDINGTYPE) {
-			ProximityCheck = Passes_Proximity_Check(PendingObject, PendingHouse, CursorSize, cell + ZoneOffset);
-			ShroudCheck = Passes_Shroud_Check(PendingObject, PendingHouse, CursorSize, cell + ZoneOffset);
+			ProximityCheck = Passes_Proximity_Check(PendingObject, PendingHouse, CursorSize, ZoneCell+ZoneOffset);
+		}
+
+		if (PendingObject->RTTI == RTTI_BUILDINGTYPE && object != NULL && object->RTTI == RTTI_BUILDING) {
+			BuildingClass *building = (BuildingClass *)object;
+			if (building->Can_Upgrade((const BuildingTypeClass *)PendingObject, PlayerPtr)) {
+				ProximityCheck = true;
+			}
 		}
 
 		/*
@@ -2207,7 +2337,7 @@ void DisplayClass::Mouse_Left_Release(Coord const & coord, Cell const & cell, Ob
 			**	Toggle the select state of the object.
 			*/
 			if (action == ACTION_TOGGLE_SELECT) {
-				if (!object || !CurrentObject.Count() || !CurrentObject[0]->Owner_HouseClass()->Is_Player_Commanded()) {
+				if (!object || !CurrentObject.Count() || !CurrentObject[0]->Owner_HouseClass()->Is_Player_Control()) {
 					action = ACTION_SELECT;
 				} else {
 					if (object->IsSelected) {
@@ -2235,7 +2365,7 @@ void DisplayClass::Mouse_Left_Release(Coord const & coord, Cell const & cell, Ob
 			**	If an action was detected as possible, then pass this action event
 			**	to all selected objects.
 			*/
-			if (action != ACTION_NONE && action != ACTION_SELECT && action != ACTION_TOGGLE_SELECT) {
+			if (action != ACTION_NONE && action != ACTION_SELECT) {
 
 				/*
 				**	Pass the action to all the selected objects. But first, redetermine
@@ -2350,7 +2480,7 @@ void Bandbox_Selection_Callback(ObjectClass *object)
 	HouseClass *house = object->Owner_HouseClass();
 	BuildingClass *bptr = object->RTTI == RTTI_BUILDING ? (BuildingClass *)object : NULL;
 
-	if (house != NULL && house->Is_Player_Commanded()) {
+	if (house != NULL && house->Is_Player_Control()) {
 		if (object->Class_Of()->IsSelectable) {
 			bool selectable = false;
 			if (bptr != NULL) {
@@ -2454,9 +2584,11 @@ void DisplayClass::Mouse_Left_Held(Point2D const & point)
 		*/
 		if (IsTentative) {
 
-			// The system drag distance follows the display scale and accessibility settings.
-			Point2D travel = point - (Point2D &)BandX;
-			if (abs(travel.X) > GetSystemMetrics(SM_CXDRAG) || abs(travel.Y) > GetSystemMetrics(SM_CYDRAG)) {
+			/*
+			**	The mouse must have moved a minimum distance before rubber band mode can be
+			**	initiated.
+			*/
+			if ((point - (Point2D &)BandX).Length() > 4) {
 				IsRubberBand = true;
 				IsTentative = false;
 				if (!IsWaypointMode) {
@@ -2774,18 +2906,6 @@ bool DisplayClass::Is_Spot_Free(Coord const & coord, bool bridge) const
 }
 
 
-static HouseSet Regrowing_Houses(void)
-{
-	HouseSet houses;
-	for (int index = 0; index < Houses.Count(); index++) {
-		if (!Houses[index]->Sees_Whole_Map()) {
-			houses.Set(Houses[index]);
-		}
-	}
-	return(houses);
-}
-
-
 /***********************************************************************************************
  * DisplayClass::Encroach_Shadow -- Causes the shadow to creep back by one cell.               *
  *                                                                                             *
@@ -2804,8 +2924,8 @@ static HouseSet Regrowing_Houses(void)
  *=============================================================================================*/
 void DisplayClass::Encroach_Shadow(void)
 {
-	HouseSet regrow = Regrowing_Houses();
-	if (!regrow.Any()) {
+	// A player given the whole map keeps it.
+	if (Session.ObiWan) {
 		return;
 	}
 
@@ -2822,7 +2942,9 @@ void DisplayClass::Encroach_Shadow(void)
 			c.X = x;
 			c.Y = y;
 			CellClass * cellptr = &(*this)[c];
-			cellptr->IsToShroud = cellptr->IsMapped & ~cellptr->IsVisible & regrow;
+			if (cellptr->IsVisible || !cellptr->IsMapped) continue;
+
+			cellptr->IsToShroud = true;
 		}
 	}
 
@@ -2836,15 +2958,9 @@ void DisplayClass::Encroach_Shadow(void)
 			cell.Y = y;
 			if (!In_Radar(cell)) continue;
 
-			CellClass * cellptr = &(*this)[cell];
-			if (!cellptr->IsToShroud.Any()) continue;
-
-			for (int index = 0; index < Houses.Count(); index++) {
-				HouseClass * house = Houses[index];
-				if (cellptr->IsToShroud[house]) {
-					cellptr->IsToShroud.Clear(house);
-					Shroud_Cell(cell, house);
-				}
+			if ((*this)[cell].IsToShroud) {
+				(*this)[cell].IsToShroud = false;
+				Shroud_Cell(cell);
 			}
 		}
 	}
@@ -2856,34 +2972,32 @@ void DisplayClass::Encroach_Shadow(void)
 
 
 /// <summary>
-/// Lets the fog of war creep back by one cell for every house that does not see the whole
-/// map. Cells that an object sharing the house's view can still see stay clear.
+/// Causes the fog of war to creep back over the map.
+/// This is the fog counterpart of Encroach_Shadow. Every cell that no player controlled
+/// object can currently see is returned to the fogged condition, so that only what is
+/// actually being watched stays clear.
 /// </summary>
 void DisplayClass::Encroach_Fog(void)
 {
-	HouseSet regrow = Regrowing_Houses();
-	if (!regrow.Any()) {
+	if (Session.ObiWan) {
 		return;
 	}
 
 	Reset_Iterator();
 	CellClass *cellptr = Iterate();
 	while (cellptr) {
-		cellptr->IsToFog = cellptr->IsFogMapped & ~cellptr->IsFogVisible & regrow;
+		if (!cellptr->IsFogVisible && cellptr->IsFogMapped) {
+			cellptr->IsToFog = true;
+		}
 		cellptr = Iterate();
 	}
 	All_To_Look(false, true);
 	Reset_Iterator();
 	cellptr = Iterate();
 	while (cellptr) {
-		if (cellptr->IsToFog.Any()) {
-			for (int index = 0; index < Houses.Count(); index++) {
-				HouseClass * house = Houses[index];
-				if (cellptr->IsToFog[house]) {
-					cellptr->IsToFog.Clear(house);
-					Fog_Cell(cellptr->Fetch_CellID(), house);
-				}
-			}
+		if (cellptr->IsToFog) {
+			cellptr->IsToFog = false;
+			Fog_Cell(cellptr->Fetch_CellID());
 		}
 		cellptr = Iterate();
 	}
@@ -2891,49 +3005,48 @@ void DisplayClass::Encroach_Fog(void)
 
 
 /// <summary>
-/// Returns a cell to the fogged condition for a house. A neighbor whose partial fog piece
-/// would have no legal artwork is fogged as well.
+/// Returns the specified cell to the fogged condition.
+/// This routine is called when the fog of war is to regrow over a cell that the player can
+/// no longer see. Adjacent cells are brought up to date as well, and may be fogged outright
+/// when the partial fog artwork has no legal piece for the combination that would result.
 /// </summary>
-void DisplayClass::Fog_Cell(Cell const & cell, HouseClass * house)
+/// <param name="cell">The cell that the fog is to be regrown upon.</param>
+void DisplayClass::Fog_Cell(Cell const & cell)
 {
 	if (!In_Radar(cell)) return;
 
 	CellClass * cellptr = &(*this)[cell];
-	bool const view = (house == PlayerPtr);
-	bool wasuncovered = cellptr->IsFogMapped[house] || cellptr->IsFogVisible[house];
+	bool fog = false;
 
-	cellptr->IsFogMapped.Clear(house);
-	cellptr->IsFogVisible.Clear(house);
+	if (cellptr->IsFogMapped || cellptr->IsFogVisible) {
+		fog = true;
+	}
 
-	if (view) {
-		cellptr->FogFrame = -2;
-		if (cellptr->IsMapped[house]) {
-			TacticalMap->Flag_Cell(*cellptr);
-		}
+	cellptr->IsFogMapped = false;
+	cellptr->IsFogVisible = false;
+	cellptr->FogFrame = -2;
+
+	if (cellptr->IsMapped) {
+		TacticalMap->Flag_Cell(*cellptr);
 	}
 
 	for (FacingType dir = FACING_FIRST; dir < FACING_COUNT; dir++) {
 		Cell c = Adjacent_Cell(cell, dir);
 		CellClass * cptr = &(*this)[c];
-		bool uncovered = cptr->IsFogMapped[house] || cptr->IsFogVisible[house];
-		if (!uncovered) continue;
+		int fog = TacticalMap->Cell_Shadow(cptr->Fetch_CellID(), true);
 
-		int fog = TacticalMap->Cell_Shadow(c, true, house);
-
-		if (fog == -2) {
-			Fog_Cell(c, house);
-		} else if (fog >= 0) {
-			bool wasvisible = cptr->IsFogVisible[house];
-			cptr->IsFogMapped.Set(house);
-			cptr->IsFogVisible.Clear(house);
-			if (view && (wasvisible || fog != cptr->FogFrame)) {
-				cptr->FogFrame = (char)fog;
+		if (fog == -2 && cptr->FogFrame != -2) {
+			Fog_Cell(c);
+		} else {
+			if ((cptr->IsFogVisible || fog != cptr->FogFrame) && fog >= 0 && cptr->FogFrame >= -1) {
+				cptr->FogFrame = fog;
+				cptr->IsFogMapped = true;
+				cptr->IsFogVisible = false;
 				TacticalMap->Flag_Cell(*cptr);
 			}
 		}
 	}
-
-	if (view && wasuncovered) {
+	if (fog) {
 		cellptr->Fog_Cell();
 	}
 }
@@ -2947,8 +3060,6 @@ void DisplayClass::Fog_Cell(Cell const & cell, HouseClass * house)
  *                                                                                             *
  * INPUT:   cell  -- The cell that the shroud is to be regenerated upon.                       *
  *                                                                                             *
- *          house -- The house the cell is shrouded for.                                       *
- *                                                                                             *
  * OUTPUT:  none                                                                               *
  *                                                                                             *
  * WARNINGS:   Adjacent cells might be affected by this routine. The affect is determined      *
@@ -2959,19 +3070,16 @@ void DisplayClass::Fog_Cell(Cell const & cell, HouseClass * house)
  *   10/17/1995 JLB : Created.                                                                 *
  *   06/17/1996 JLB : Modified to handle the new shadow pieces.                                *
  *=============================================================================================*/
-void DisplayClass::Shroud_Cell(Cell const & cell, HouseClass * house)
+void DisplayClass::Shroud_Cell(Cell const & cell)
 {
 	if (!In_Radar(cell)) return;
 
 	CellClass * cellptr = &(*this)[cell];
-	if (cellptr->IsMapped[house]) {
-		bool const view = (house == PlayerPtr);
+	if (cellptr->IsMapped) {
 
-		cellptr->IsMapped.Clear(house);
-		cellptr->IsVisible.Clear(house);
-		if (view) {
-			TacticalMap->Flag_Cell(*cellptr);
-		}
+		cellptr->IsMapped = false;
+		cellptr->IsVisible = false;
+		TacticalMap->Flag_Cell(*cellptr);
 
 		/*
 		**	Check adjacent cells. There might be some weird combination of
@@ -2988,10 +3096,8 @@ void DisplayClass::Shroud_Cell(Cell const & cell, HouseClass * house)
 			**	shroud that cell.
 			*/
 			if (c != cell) {
-				cptr->IsVisible.Clear(house);
-				if (view) {
-					TacticalMap->Flag_Cell(*cptr);
-				}
+				cptr->IsVisible = false;
+				TacticalMap->Flag_Cell(*cptr);
 			}
 		}
 	}
@@ -3278,7 +3384,7 @@ void DisplayClass::Write_INI(CCINIClass & ini)
 					/*
 					**	Generate entry name.
 					*/
-					snprintf(entry, sizeof(entry), "%d", x + (y * 1000));
+					wsprintf(entry, "%d", x + (y * 1000));
 
 					/*
 					**	Save entry.
@@ -3497,25 +3603,51 @@ void DisplayClass::Restore_Map_State(void * stash)
  * HISTORY:                                                                                    *
  *   09/23/1996 JLB : Created.                                                                 *
  *=============================================================================================*/
-void DisplayClass::All_To_Look(bool units_only, bool is_fog, HouseClass const * house)
+void DisplayClass::All_To_Look(bool units_only, bool is_fog)
 {
 	for (int index = 0; index < Layer[LAYER_GROUND].Count(); index++) {
 		TechnoClass * tech = Dynamic_Cast<TechnoClass *>(Layer[LAYER_GROUND][index]);
 		if (tech != NULL) {
 			if (tech->RTTI == RTTI_BUILDING && units_only) continue;
-			if (house != NULL && tech->House != house) continue;
 
-			// A campaign keeps the original sweep, which leaves an ally's vehicles and infantry out;
-			// elsewhere every object looks for its own house.
-			if (Session.Type != GAME_NORMAL) {
-				tech->Look(false, is_fog);
-			} else if (tech->House->Is_Player_Control()) {
-				if (tech->DiscoveredBy[PlayerPtr]) {
+			if (tech->House->Is_Player_Control()) {
+				if (tech->IsDiscoveredByPlayer) {
 					tech->Look(false, is_fog);
 				}
 			} else {
 				if (tech->RTTI == RTTI_BUILDING && Rule->IsAllyReveal && tech->House->Is_Ally(PlayerPtr)) {
 					tech->Look(is_fog, false);
+				}
+			}
+		}
+	}
+}
+
+
+/// <summary>
+/// Directs the objects near a point to look around for the player.
+/// This routine works like All_To_Look, but only those objects whose sight reaches the
+/// specified area are told to look. Use it when only part of the map needs revealing again
+/// rather than the whole of it.
+/// </summary>
+/// <param name="center">The center of the area that is to be revealed.</param>
+/// <param name="distance">How far past the center an object's sight may start, in leptons.</param>
+void DisplayClass::Constrained_Look(Coord const & center, LEPTON distance)
+{
+	for (int index = 0; index < Layer[LAYER_GROUND].Count(); index++) {
+		TechnoClass * tech = Dynamic_Cast<TechnoClass *>(Layer[LAYER_GROUND][index]);
+		if (tech != NULL) {
+
+//			if (tech->What_Am_I() == RTTI_BUILDING && units_only) continue;
+
+			if (tech->House->Is_Player_Control()) {
+				if (tech->IsDiscoveredByPlayer && Distance(center, tech->Center_Coord()) <= (tech->TClass->SightRange * CELL_LEPTON_W) + distance) {
+					tech->Look();
+				}
+			} else {
+				if (tech->RTTI == RTTI_BUILDING && Rule->IsAllyReveal && tech->House->Is_Ally(PlayerPtr) &&
+					Distance(tech->Center_Coord(), center) <= (tech->TClass->SightRange * CELL_LEPTON_W) + distance) {
+					tech->Look();
 				}
 			}
 		}
@@ -3635,7 +3767,7 @@ char const * DisplayClass::Help_Text(int id)
 	/*
 	**	Give a generic help message when over shadow terrain.
 	*/
-	if (!Map[coord].IsMapped[PlayerPtr] && MainWindow) {
+	if (!Map[coord].IsMapped && MainWindow) {
 		return(Fetch_String(TXT_SHADOW));
 	}
 
@@ -3707,6 +3839,10 @@ char const * DisplayClass::Help_Text(int id)
 /// </summary>
 void DisplayClass::Reposition_Sidebar(void)
 {
+	if (UnusedWindow) {
+		CloseWindow(UnusedWindow);
+		UnusedWindow = 0;
+	}
 }
 
 
@@ -3716,7 +3852,7 @@ void DisplayClass::Reposition_Sidebar(void)
 /// <returns>Returns with whatever the default window procedure decides.</returns>
 LRESULT DisplayClass::Windows_Message_Proc(HWND hWnd, UINT Msg, WPARAM wParam, LPARAM lParam)
 {
-	return(DefWindowProcW(hWnd, Msg, wParam, lParam));
+	return(DefWindowProc(hWnd, Msg, wParam, lParam));
 }
 
 

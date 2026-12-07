@@ -1,0 +1,10 @@
+<rml>
+<head>
+	<title>Mode icon</title>
+	<link type="text/rcss" href="modeicon.rcss"/>
+	<link type="text/rcss" href="nod-theme.rcss"/>
+</head>
+<body class="nod-menu">
+	<img id="icon" src="mouse.shp#0#mousepal.pal"/>
+</body>
+</rml>

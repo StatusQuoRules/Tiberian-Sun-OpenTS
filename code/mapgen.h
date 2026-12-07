@@ -15,7 +15,6 @@
 
 class CellClass;
 class MapPreviewClass;
-enum class ScenarioState;
 
 #define RANDOM_MAP_FILE_NAME "RandMap.Sed"
 
@@ -338,8 +337,6 @@ class MapSeedClass : public LoadOptionsClass
 		bool Delete(void);
 
 		virtual bool Load_File(const char * file_name) override;
-		void Read_INI(INIClass const & ini);
-		void Reset_Settings(void);
 		virtual bool Save_File(const char * file_name, const char * descr) override;
 		virtual bool Delete_File(const char * file_name) override;
 		virtual bool Read_File(FileEntryClass * entry, WIN32_FIND_DATAA * ff) override;
@@ -349,6 +346,10 @@ class MapSeedClass : public LoadOptionsClass
 		virtual int Save_Confirmation(void) const override;
 
 	public:
+
+		/*
+		 * Dialog interaction.
+		 */
 
 		/*
 		 * Settings adjustment.
@@ -490,8 +491,8 @@ class MapGeneratorClass
 		/*
 		 * Top-level generation and housekeeping.
 		 */
-		ScenarioState Generate_Random_Map(bool full_init, CCINIClass * scenario = NULL);
-		ScenarioState Init_Map(bool full_init, CCINIClass * scenario = NULL);
+		void Generate_Random_Map(bool full_init);
+		void Init_Map(bool full_init);
 		void Cleanup(void);
 		void Update_Progress(int percent_progress);
 
@@ -676,7 +677,6 @@ inline bool My_In_Radar(Cell const &cell)
 			y + x <= MapRegionClass::MapEndDiagonal) ? true : false;
 }
 
-void Do_Random_Map(bool (*callback)());
 int Do_Random_Map_Dialog(bool (*callback)());
 
 extern MapRegionClass::CellData *RMGCellData;

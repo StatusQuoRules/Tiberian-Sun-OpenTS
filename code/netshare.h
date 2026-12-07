@@ -14,53 +14,45 @@
 #include "preview.h"
 #include "wstring.h"
 
-#include <string>
-#include <vector>
-
 class HouseClass;
 
-
-struct NetChatLineType
-{
-	int Color;
-	std::string Text;
-};
-
+int ODMessageBox(const char *text, int type, bool (*callback)(void));
 
 bool Set_Scenario_Info_From_Index(int index);
 void Commit_Session_Specials(void);
 void PregameSetup(void);
-bool Update_Network_Dialog_Preview(void);
+void Rebuild_Network_Map_Preview(void);
+
+// Runs the map selection screen and reports whether the player settled on a map. This is
+// the entry a screen uses, because a presenter names no window.
+bool Pick_Scenario_Screen(void);
 void Receive_Random_Map_Preview(void);
 void Send_Preview_To_Guests(void);
 int CountAliveTeams(HouseClass * house);
 
 int RandomMapWaypointCount(int index);
-bool Scenario_Dialog(void);
 
 unsigned int Wstring_Hash(Wstring & string);
 
 
 void __cdecl PMessagePrintf(int color, const char * fmt, ...);
 
-std::vector<NetChatLineType> const & Net2_Chat_Log(void);
-void Net2_Clear_Chat_Log(void);
+
 
 void PumpGameopts(bool, bool = false);
 bool DecodePubGameopt(char * options, char * name);
 void SendPublicGameopts(char const * options);
 void SendPrivateGameopts(char const * player, char const * options);
 
-// Eight hexadecimal digits, a terminator, and slack.
-constexpr int RANDOM_MAP_DIGEST_SIZE = 12;
 
-void CalcRandomMapDigest(char * digest, int bufsize);
+char * CalcRandomMapDigest(void);
 int CreateRandomMap(void);
 
 extern COLORREF PlayerColorTable[MAX_PLAYERS];
 
 /*
- * These are the predefined colors that PMessagePrintf displays its messages in.
+ * These are the predefined colors that PMessagePrintf and SMessagePrintf display their
+ * messages in.
  */
 extern const COLORREF ColorSystem;
 extern const COLORREF ColorUser;

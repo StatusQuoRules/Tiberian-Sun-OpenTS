@@ -22,7 +22,6 @@
 #include "mouse.h"
 #include "savestream.h"
 #include "sun.h"
-#include "super.h"
 #include "swizzle.h"
 #include "weapon.h"
 
@@ -77,8 +76,7 @@ SuperWeaponTypeClass::SuperWeaponTypeClass(char const * ininame) :
 	SidebarImage(),
 	UseChargeDrain(false),
 	IsPowered(true),
-	IsManualControl(false),
-	Description("")
+	IsManualControl(false)
 {
 	Create_ID();
 	HeapID = (SuperWeaponType)SuperWeaponTypes.Count();
@@ -146,7 +144,6 @@ void SuperWeaponTypeClass::Serialize(SaveStreamClass & stream)
 	stream.Serialize(UseChargeDrain);
 	stream.Serialize(IsPowered);
 	stream.Serialize(IsManualControl);
-	stream.Serialize(Description);
 }
 
 
@@ -179,7 +176,6 @@ void SuperWeaponTypeClass::Compute_CRC(CRCEngine & crc) const
 	crc(Type);
 	crc(UseChargeDrain);
 	crc(IsManualControl);
-	crc(Description.c_str());
 }
 
 
@@ -224,8 +220,6 @@ bool SuperWeaponTypeClass::Read_INI(CCINIClass const & ini)
 		AuxBuilding = TGet_Class(ini, IniName, "AuxBuilding", AuxBuilding);
 		UseChargeDrain = ini.Get_Bool(IniName, "UseChargeDrain", UseChargeDrain);
 		IsManualControl = ini.Get_Bool(IniName, "ManualControl", IsManualControl);
-		Description = ini.Get_String(Name(), "Description", Description.c_str());
-
 		CameoSortOrder = ini.Get_Int(IniName, "CameoSortOrder", CameoSortOrder);
 
 		float recharge = ini.Get_Float(IniName, "RechargeTime");
@@ -312,13 +306,41 @@ ActionType SuperWeaponTypeClass::What_Action(Cell const & cell, ObjectClass * ob
 		return(Action);
 	}
 
-	if (HeapID >= PlayerPtr->SuperWeapon.Count()) {
+	AbstractClass * target;
+	Cell target_cell;
+
+	if (object != NULL) {
+		target = object;
+		target_cell = object->PositionCell;
+	} else {
+		target = &Map[cell];
+		target_cell = cell;
+	}
+
+	BuildingClass * cannon = NULL;
+	int mindist = INT_MAX;
+
+	for (int i = 0; i < Buildings.Count(); i++) {
+		BuildingClass * building = Buildings[i];
+		if (building->Class->IsEMPulseCannon && building->House == PlayerPtr && building->Is_Powered_On()) {
+			if (building->Distance(target) < mindist) {
+				mindist = building->Distance(target);
+				cannon = building;
+			}
+		}
+	}
+
+	if (cannon == NULL) {
 		return(ACTION_EMPULSE_RANGE);
 	}
 
-	SuperClass const * super = PlayerPtr->SuperWeapon[HeapID];
-	if (super->Pulse_Launch_Site(cell) == NULL || !super->Is_In_Range(cell)) {
-		return(ACTION_EMPULSE_RANGE);
+	WeaponTypeClass *weap = cannon->Get_Class_Weapon_Data()->Weapon;
+	int range = weap->Range / CELL_LEPTON;
+	Cell cannon_cell = cannon->PositionCell;
+	Cell dist(target_cell - cannon_cell);
+	if (dist.X * dist.X + dist.Y * dist.Y < range * range) {
+		return(ACTION_EMPULSE);
 	}
-	return(ACTION_EMPULSE);
+
+	return(ACTION_EMPULSE_RANGE);
 }

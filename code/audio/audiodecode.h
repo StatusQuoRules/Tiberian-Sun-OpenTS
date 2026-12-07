@@ -42,6 +42,9 @@ struct AUDChunkHeaderType {
 static_assert(sizeof(AUDChunkHeaderType) == 8, "an AUD chunk header is 8 bytes on disk");
 #pragma pack(pop)
 
+static_assert(offsetof(AUDHeaderType, Flags) == 10, "AUD file header layout changed");
+static_assert(offsetof(AUDChunkHeaderType, Magic) == 4, "AUD chunk header layout changed");
+
 
 enum AudCodecType : uint8_t {
 	AUD_CODEC_PCM = 0,
@@ -122,7 +125,7 @@ unsigned Aud_Decode(void const * data, size_t size, int16_t * output, unsigned c
 bool Aud_Decode_Westwood(void const * source, unsigned compsize, unsigned char * dest, unsigned uncompsize);
 
 // Decodes any format miniaudio supports from memory. Returns false for data it
-// does not recognize.
+// does not recognise.
 bool Audio_Decode_Other(void const * data, size_t size, std::vector<int16_t> & output, AudioPcmFormat & format);
 
 
@@ -138,11 +141,6 @@ class AudioByteSourceClass
 		virtual size_t Position(void) const = 0;
 		virtual size_t Size(void) const = 0;
 };
-
-
-// The frames of an Ogg file per its first stream's last page, or zero for
-// data that is not Ogg. Streamed Vorbis states no length of its own.
-uint64_t Audio_Ogg_Length_Frames(AudioByteSourceClass & source);
 
 
 // Streams any format miniaudio supports from a byte source, a few frames at a
@@ -166,9 +164,6 @@ class AudioOtherStreamDecoderClass
 		// Returns the frames read; zero at the end of the data.
 		unsigned Read(int16_t * output, unsigned frames);
 		bool Rewind(void);
-
-		// Zero when the format does not state its length.
-		uint64_t Length_Frames(void) const;
 
 	private:
 		struct DataClass;

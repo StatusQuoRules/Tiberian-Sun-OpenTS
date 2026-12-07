@@ -16,8 +16,11 @@
 
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 
+// The ADPCM decoder state is packed on every compiler rather than only on the two the
+// original build used, so one build cannot disagree with another about its layout.
 #pragma pack(push,1)
 
 struct _VQA_SOS_COMPRESS_INFO
@@ -30,6 +33,9 @@ struct _VQA_SOS_COMPRESS_INFO
 };
 
 typedef _VQA_SOS_COMPRESS_INFO VQASOS;
+
+static_assert(sizeof(VQASOS) == 12, "ADPCM decoder state layout changed");
+static_assert(offsetof(VQASOS, dwPredicted2) == 6, "ADPCM decoder state layout changed");
 
 extern "C" {
 void __cdecl VQA_sosCODECInitStream(_VQA_SOS_COMPRESS_INFO *);

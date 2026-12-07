@@ -88,7 +88,6 @@
 #include "_tactica.h"
 #include "_vanim.h"
 #include "_warhead.h"
-#include "_ui.h"
 #include "_weapon.h"
 #include "_xmouse.h"
 #include "aircraft.h"
@@ -129,8 +128,8 @@
 #include "netdlg.h"
 #include "netglobal.h"
 #include "netpacket.h"
+#include "netsemantic.h"
 #include "netshare.h"
-#include "nettiming.h"
 #include "opents_build.h"
 #include "overlay.h"
 #include "overtype.h"
@@ -162,10 +161,7 @@
 #include "trigger.h"
 #include "trigtype.h"
 #include "tube.h"
-#include "ui/screens/diplomacy/uidiplomacy.h"
-#include "ui/screens/reconnect/uireconnect.h"
-#include "ui/uienginehost.h"
-#include "ui/uishell.h"
+#include "ui/uireconnect.h"
 #include "unit.h"
 #include "unittype.h"
 #include "vanim.h"
@@ -184,8 +180,6 @@
 #include <cstdint>
 #include <ctime>
 #include <optional>
-#include <string>
-#include <vector>
 
 
 /********************************** Defines *********************************/
@@ -282,13 +276,6 @@ FrameSyncStruct SyncBarFrameSync[MAX_PLAYERS - 1];
 BasicTimerClass<SystemTimerClass> SentFrameSyncTimer;
 FrameSyncStruct TheirFrameSync[MAX_PLAYERS - 1];
 unsigned short SentCommandCount;								// # cmds I've sent out
-// Frame of the previous Execute_DoList call; a send-period decrease can skip an event's frame.
-static int LastExecutedFrame = -1;
-
-// How often a frame packet asks for an acknowledgement while a link is still unmeasured.
-constexpr int ROUND_TRIP_PROBE_FRAMES = 32;
-constexpr NetTiming::Milliseconds WAITED_ON_MINIMUM = 100;
-static int LastRoundTripProbeFrame = -ROUND_TRIP_PROBE_FRAMES;
 
 static std::array<unsigned int, static_cast<std::size_t>(NetPacket::DecodeError::COUNT)>
 	NetworkPacketDrops = {};
@@ -320,8 +307,9 @@ static void Queue_AI_Multiplayer(void);
 static RetcodeType Wait_For_Players(int first_time, ConnManClass *net,
 	int resend_delta, int dialog_time, int timeout, char *multi_packet_buf,
 	int multi_packet_max, int my_sent, FrameSyncStruct *their);
-static void Generate_Real_Timing_Event(void);
-static void Generate_Network_Report_Event(ConnManClass *net);
+static void Generate_Timing_Event(ConnManClass *net, int my_sent);
+static void Generate_Real_Timing_Event(ConnManClass *net, int my_sent);
+static void Generate_Process_Time_Event(ConnManClass *net);
 static int Process_Send_Period(ConnManClass *net);	//, int init);
 static int Send_Packets(ConnManClass *net, char *multi_packet_buf,
 	int multi_packet_max, int max_ahead, int my_sent);
@@ -329,18 +317,15 @@ static void Send_FrameSync(ConnManClass *net, int cmd_count);
 static RetcodeType Process_Receive_Packet(ConnManClass *net,
 	char *multi_packet_buf, int id, int packetlen, FrameSyncStruct *their, BasicTimerClass<SystemTimerClass> *timer);
 static int Can_Advance(ConnManClass *net, int max_ahead, FrameSyncStruct *their, int *frame_stall, int *count_stall);
-static Rect Stall_Marker_Rect(int connection, int offset, int width);
 static int Process_Reconnect_Dialog(CDTimerClass<SystemTimerClass> *timeout_timer,
 	FrameSyncStruct *their, int num_conn, int reconn, int fresh,
 	BasicTimerClass<SystemTimerClass> *timer);
 static int Handle_Timeout(ConnManClass *net, FrameSyncStruct *their);
 static void Stop_Game(bool=false);
 static void Close_Reconnect_Dialog(void);
-static void Propose_Kick_Player(int id);
-static void Reconnect_Say(char const * text);
 void Kick_Player_Now(ConnManClass *net, int kickee, FrameSyncStruct * their, bool error);
 bool Cast_Kick_Vote(int kicker, int kickee);
-void Multiplayer_Debug_Print(void);
+void Multiplayer_Debug_Print(bool noframecheck);
 
 //...........................................................................
 // Packet compression/decompression:
@@ -481,6 +466,11 @@ bool Queue_Options(void)
  *=========================================================================*/
 bool Queue_Exit(void)
 {
+	if (!GameActive || PlayerPtr == NULL) {
+		// Scenario teardown has no house left to own an exit event.
+		GameActive = false;
+		return(false);
+	}
 	OutList.push_back(EventClass(PlayerPtr->HeapID, EventClass::EXIT));
 	return(true);
 
@@ -504,11 +494,6 @@ bool Queue_Exit(void)
  *=========================================================================*/
 void Queue_AI(void)
 {
-	if (Frame >= 0 && Session.CommProtocol == COMM_PROTOCOL_MULTI_E_COMP
-		&& Session.Is_Network_Game()) {
-		Session.Advance_Network_Timing(static_cast<unsigned int>(Frame));
-	}
-
 	if (Session.Play) {
 		Queue_Playback();
 	}
@@ -564,6 +549,13 @@ static void Queue_AI_Normal(void)
 		Sync_Record_Event(OutList.front(), SYNC_EVENT_QUEUED);
 		DoList.push_back(OutList.front());
 		OutList.pop_front();
+	}
+
+	//------------------------------------------------------------------------
+	// Save the DoList to disk, if we're in "Record" mode
+	//------------------------------------------------------------------------
+	if (Session.Record) {
+		Queue_Record();
 	}
 
 	//------------------------------------------------------------------------
@@ -758,8 +750,6 @@ static void Queue_AI_Multiplayer(void)
 	// If we've just started a game, or loaded a multiplayer game, we must
 	// wait for all other systems to signal ready.
 	//------------------------------------------------------------------------
-	std::uint32_t const network_timing_frame = Frame > 0
-		? static_cast<std::uint32_t>(Frame) - Session.NetworkTimingPolicy.Cadence_Origin() : 0;
 	if (Frame==0 || Session.LoadGame) {
 		//.....................................................................
 		// Initialize static locals
@@ -771,8 +761,6 @@ static void Queue_AI_Multiplayer(void)
 		}
 		skip_crc = Frame + ARRAY_SIZE(CRC);
 		SentCommandCount = 0;
-		LastExecutedFrame = Frame - 1;
-		LastRoundTripProbeFrame = Frame - ROUND_TRIP_PROBE_FRAMES;
 		for (i = 0; i < ARRAY_SIZE(CRC); i++)
 			CRC[i] = 0;
 
@@ -862,14 +850,36 @@ static void Queue_AI_Multiplayer(void)
 
 	} 	// end of Frame 0 wait
 
-	else if (Session.CommProtocol == COMM_PROTOCOL_MULTI_E_COMP && Frame > 0 && NetTiming::Report_Is_Due(network_timing_frame)) {
-		Generate_Network_Report_Event(net);
+	//------------------------------------------------------------------------
+	// Adjust connection timing parameters every 128 frames.
+	//------------------------------------------------------------------------
+
+	else if ( (Frame & 0x007f) == 0) {
+		//
+		// If we're using the new spiffy protocol, do proper timing handling.
+		// If we're the net "master", compute our desired frame rate & new
+		// 'MaxAhead' value.
+		//
+		//if (Session.CommProtocol == COMM_PROTOCOL_MULTI_E_COMP) {
+
+			//
+			// All systems will transmit their required process time.
+			//
+			Generate_Process_Time_Event(net);
+
+		//} else {
+		// 	//
+		// 	// For the older protocols, do the old broken timing handling.
+		// 	//
+		// 	Generate_Timing_Event(net, SentCommandCount);
+		// }
 	}
 
-	int const timing_master = Session.Master_Player_ID();
-	if (Session.CommProtocol == COMM_PROTOCOL_MULTI_E_COMP && PlayerPtr != NULL && PlayerPtr->HeapID == timing_master
-		&& Frame > 0 && NetTiming::Evaluation_Is_Due(network_timing_frame)) {
-		Generate_Real_Timing_Event();
+	//
+	// The game "host" will transmit timing adjustment events.
+	//
+	if (Session.Am_I_Master() && (Session.PrecalcMaxAhead != 0 || Session.PrecalcDesiredFrameRate != 0 || !(char)Frame)) {
+		Generate_Real_Timing_Event(net, SentCommandCount);
 	}
 
 	//------------------------------------------------------------------------
@@ -932,6 +942,13 @@ static void Queue_AI_Multiplayer(void)
 		Session.Suspended--;
 		Stop_Game(!is_error);
 		return;
+	}
+
+	//------------------------------------------------------------------------
+	// Save the DoList to disk, if we're in "Record" mode
+	//------------------------------------------------------------------------
+	if (Session.Record) {
+		Queue_Record();
 	}
 
 	//------------------------------------------------------------------------
@@ -1165,9 +1182,6 @@ void Wait_For_End_Of_Queue(void)
  *   11/21/1995 BRR : Created.                                             *
  *=========================================================================*/
 static int SyncWaitElapsed;		/// how long Wait_For_Players has been waiting
-
-static UIReconnectBoxClass ReconnectBox;
-static std::vector<std::string> ReconnectLines;
 static RetcodeType Wait_For_Players(int first_time, ConnManClass *net,
 	int resend_delta, int dialog_time, int timeout, char *multi_packet_buf,
 	int multi_packet_max, int my_sent, FrameSyncStruct *their)
@@ -1193,9 +1207,6 @@ static RetcodeType Wait_For_Players(int first_time, ConnManClass *net,
 	 */
 	bool stall_drawn = false;			/// true = the current stall has been recorded
 	int loop_count;						/// # of times through the wait loop
-	NetTiming::Milliseconds const wait_start = NetTiming::Default_Clock().Now();
-	NetTiming::Milliseconds wait_stamp = wait_start;
-	std::array<NetTiming::Milliseconds, NetTiming::MAX_TIMING_PLAYERS> waited_on = {};
 
 	//........................................................................
 	// Timing variables
@@ -1429,22 +1440,6 @@ static RetcodeType Wait_For_Players(int first_time, ConnManClass *net,
 				break;
 			}
 
-			NetTiming::Milliseconds const now = NetTiming::Default_Clock().Now();
-			NetTiming::Milliseconds const waited = NetTiming::Elapsed_Milliseconds(wait_stamp, now);
-			wait_stamp = now;
-			if (frame_stall != -1) {
-				unsigned int const id = static_cast<unsigned int>(net->Connection_ID(frame_stall));
-				if (id < waited_on.size()) {
-					waited_on[id] += waited;
-				}
-			}
-			if (count_stall != -1 && count_stall != frame_stall) {
-				unsigned int const id = static_cast<unsigned int>(net->Connection_ID(count_stall));
-				if (id < waited_on.size()) {
-					waited_on[id] += waited;
-				}
-			}
-
 			/*
 			 * ..................................................................
 			 * Record (and optionally display) who's stalling the game.
@@ -1452,20 +1447,20 @@ static RetcodeType Wait_For_Players(int first_time, ConnManClass *net,
 			 */
 			int show_stall = 1;
 			if (Session.ShowInternetDebug && loop_count > 0 && (!stall_drawn || frame_stall != -1 || count_stall != -1)) {
-				Multiplayer_Debug_Print();
+				Multiplayer_Debug_Print(true);
 			} else if (stall_drawn) {
 				show_stall = 0;
 			}
 			if (show_stall) {
 				if (frame_stall != -1) {
 					if (Session.ShowInternetDebug) {
-						VisibleSurface->Fill_Rect(Stall_Marker_Rect(frame_stall, 0, 35), DSurface::Build_Hicolor_Pixel(255, 255, 40));
+						VisibleSurface->Fill_Rect(Rect(frame_stall + 100, 475, 35, 3), DSurface::Build_Hicolor_Pixel(255, 255, 40));
 					}
 					Session.ConnectionStats[frame_stall].FrameSyncStalls++;
 				}
 				if (count_stall != -1) {
 					if (Session.ShowInternetDebug) {
-						VisibleSurface->Fill_Rect(Stall_Marker_Rect(count_stall, 40, 40), DSurface::Build_Hicolor_Pixel(255, 40, 40));
+						VisibleSurface->Fill_Rect(Rect(count_stall + 140, 475, 40, 3), DSurface::Build_Hicolor_Pixel(255, 40, 40));
 					}
 					Session.ConnectionStats[count_stall].CommandCountStalls++;
 				}
@@ -1483,39 +1478,22 @@ static RetcodeType Wait_For_Players(int first_time, ConnManClass *net,
 		//---------------------------------------------------------------------
 		Call_Back();
 		if (!first_time && SpecialDialog == SDLG_NONE && reconnect_dlg==0) {
-			UI_Diplomacy_Update();
-			UIShell.Tick();
 			Map.Input(input, x, y);
 			if (input)
 				Keyboard_Process(input);
 			TacticalMap->AI();
 			Map.Render();
-		} else if (!first_time) {
-			UI_Serve_Screen();
 		}
 
 		loop_count++;
 
 	}	/* end of while */
 
-	if (!first_time && (int)timer > Session.WorstStallTicks) {
-		Session.WorstStallTicks = (int)timer;
-	}
-
-	// Short waits are the ordinary pacing between machines; only a hold-up long enough to notice
-	// counts against the players it waited on.
-	NetTiming::Milliseconds const wait_end = NetTiming::Default_Clock().Now();
-	if (!first_time && NetTiming::Milliseconds_Have_Elapsed(wait_start, wait_end, WAITED_ON_MINIMUM)) {
-		for (unsigned int id = 0; id < waited_on.size(); id++) {
-			Session.WaitedOn.Add(id, waited_on[id], wait_end);
-		}
-	}
 	if (reconnect_dlg) {
 		Close_Reconnect_Dialog();
 	}
 	if (stall_drawn && Session.ShowInternetDebug) {
-		Rect rect = Stall_Marker_Rect(0, 0, VisibleSurface->Get_Width() - 100);
-		rect.Height = 4;
+		Rect rect(100, 475, 540, 4);
 		VisibleSurface->Fill_Rect(rect, 0);
 	}
 	return(RC_NORMAL);
@@ -1523,83 +1501,322 @@ static RetcodeType Wait_For_Players(int first_time, ConnManClass *net,
 }	// end of Wait_For_Players
 
 
-/// <summary>
-/// Places a stall marker along the bottom edge of the -MPDEBUG strip, under the column that
-/// Multiplayer_Debug_Print gives the connection being waited on.
-/// </summary>
-static Rect Stall_Marker_Rect(int connection, int offset, int width)
+/***************************************************************************
+ * Generate_Timing_Event -- computes & queues a RESPONSE_TIME event        *
+ *                                                                         *
+ * This routine adjusts the connection timing on the local system; it also *
+ * optionally generates a RESPONSE_TIME event, to tell all systems to      *
+ * dynamically adjust the current MaxAhead value.  This allows both the    *
+ * MaxAhead & the connection retry logic to have dynamic timing, to adjust *
+ * to varying line conditions.                                             *
+ *                                                                         *
+ * INPUT:                                                                  *
+ *      net         ptr to connection manager                              *
+ *      my_sent      # commands I've sent out so far                       *
+ *                                                                         *
+ * OUTPUT:                                                                 *
+ *      none.                                                              *
+ *                                                                         *
+ * WARNINGS:                                                               *
+ *      none.                                                              *
+ *                                                                         *
+ * HISTORY:                                                                *
+ *   11/21/1995 BRR : Created.                                             *
+ *=========================================================================*/
+static void Generate_Timing_Event(ConnManClass *net, int my_sent)
 {
-	return(Rect((connection + 1) * 100 + offset, VisibleSurface->Get_Height() - 5, width, 3));
+	unsigned int resp_time;			// connection response time, in ticks
+	EventClass ev;
+
+	//------------------------------------------------------------------------
+	// Measure the current connection response time.  This time will be in
+	// 60ths of a second, and represents full round-trip time of a packet.
+	// To convert to one-way packet time, divide by 2; to convert to game
+	// frames, divide again by 4, assuming a game rate of 15 fps.
+	//------------------------------------------------------------------------
+	resp_time = net->Response_Time();
+
+	//------------------------------------------------------------------------
+	//	Adjust my connection retry timing; only do this if I've sent out more
+	// than 5 commands, so I know I have a measure of the response time.
+	//------------------------------------------------------------------------
+	if (my_sent > 5) {
+
+		net->Set_Timing (resp_time + TIMER_SECOND / 6, -1, (resp_time * 4) + TIMER_SECOND / 4);
+
+		//.....................................................................
+		// If I'm the network "master", I'm also responsible for updating the
+		// MaxAhead value on all systems, so do that here too.
+		//.....................................................................
+		if (Session.Am_I_Master()) {
+			ev.Type = EventClass::RESPONSE_TIME;
+			//..................................................................
+			// For multi-frame compressed events, the MaxAhead must be an even
+			// multiple of the FrameSendRate.
+			//..................................................................
+			if (Session.CommProtocol == COMM_PROTOCOL_MULTI_E_COMP) {
+				ev.Data.FrameInfo.Delay = std::max( ((((resp_time / 8) +
+					(Session.FrameSendRate - 1)) / Session.FrameSendRate) *
+					Session.FrameSendRate), (Session.FrameSendRate * 2) );
+			}
+			//..................................................................
+			// For sending packets every frame, just use the 1-way connection
+			// response time.
+			//..................................................................
+			else {
+				if (Session.Type == GAME_IPX || Session.Type == GAME_INTERNET) {
+					ev.Data.FrameInfo.Delay = std::max<unsigned int>( (resp_time / 8),
+						 NETWORK_MIN_MAX_AHEAD );
+				}
+			}
+			OutList.push_back(ev);
+		}
+	}
+
+}	// end of Generate_Timing_Event
+
+
+/***************************************************************************
+ * Generate_Real_Timing_Event -- Generates a TIMING event                  *
+ *                                                                         *
+ * INPUT:                                                                  *
+ *      net         ptr to connection manager                              *
+ *      my_sent      # commands I've sent out so far                       *
+ *                                                                         *
+ * OUTPUT:                                                                 *
+ *      none.                                                              *
+ *                                                                         *
+ * WARNINGS:                                                               *
+ *      none.                                                              *
+ *                                                                         *
+ * HISTORY:                                                                *
+ *   07/02/1996 BRR : Created.                                             *
+ *=========================================================================*/
+static void Generate_Real_Timing_Event(ConnManClass *net, int my_sent)
+{
+	unsigned int resp_time;			// connection response time, in ticks
+	EventClass ev;
+	int highest_ticks;
+	int i;
+	int specified_frame_rate;
+	int maxahead;
+	unsigned char frame_send_rate;
+
+	if (Session.PrecalcMaxAhead != 0 || Session.PrecalcDesiredFrameRate != 0) {
+		DebugString("Sending precalculated network timings on frame %d\n", Frame);
+
+		ev.Type = EventClass::TIMING;
+		ev.Data.Timing.DesiredFrameRate = Session.PrecalcDesiredFrameRate;
+		ev.Data.Timing.MaxAhead = Session.PrecalcMaxAhead;
+		ev.Data.Timing.FrameSendRate = Session.PrecalcDesiredFrameRate > 30u ? 10 : 5;
+
+		OutList.push_back(ev);
+
+		Session.PrecalcMaxAhead = 0;
+		Session.PrecalcDesiredFrameRate = 0;
+
+		return;
+	}
+
+
+	//
+	// If we haven't sent out at least 5 guaranteed-delivery packets, don't
+	// bother trying to measure our connection response time; just return.
+	//
+	if (my_sent < 5) {
+		return;
+	}
+
+	//
+	// Find the highest processing time we have stored
+	//
+	highest_ticks = 0;
+	for (i = 0; i < Session.Players.Count(); i++) {
+
+		//
+		// If we haven't heard from all systems yet, bail out.
+		//
+		if (Session.Players[i]->Player.ProcessTime == -1) {
+			return;
+		}
+		if (Session.Players[i]->Player.ProcessTime > highest_ticks) {
+			highest_ticks = Session.Players[i]->Player.ProcessTime;
+		}
+	}
+
+	//
+	// Compute our "desired" frame rate as the lower of:
+	// - What the user has dialed into the options screen
+	// - What we're really able to run at
+	//
+	if (highest_ticks == 0) {
+		Session.DesiredFrameRate = 60;
+	} else {
+		Session.DesiredFrameRate = std::max(1, 1000 / highest_ticks);
+	}
+
+	switch (Options.GameSpeed) {
+		case 0:
+			specified_frame_rate = 60;
+			break;
+		case 1:
+			specified_frame_rate = 45;
+			break;
+		default:
+			specified_frame_rate = 60 / Options.GameSpeed;
+			break;
+	}
+
+	Session.DesiredFrameRate = std::min(Session.DesiredFrameRate, specified_frame_rate);
+
+	//
+	// Measure the current connection response time.  This time will be in
+	// 60ths of a second, and represents full round-trip time of a packet.
+	// To convert to one-way packet time, divide by 2; to convert to game
+	// frames, ....uh....
+	//
+	resp_time = net->Response_Time();
+	frame_send_rate = Session.FrameSendRate;
+	if (Session.Type == GAME_INTERNET) {
+		frame_send_rate = Session.DesiredFrameRate > 30 ? 10 : 5;
+	}
+
+	int fudge = 0;
+	if (resp_time != 0) {
+		switch (Session.LatencyFudge) {
+			case 0:
+				DebugString("Response time = %d\n", resp_time);
+				break;
+			case 1:
+				resp_time += resp_time >> 1;
+				fudge = 10;
+				DebugString("Response time = %d\n", resp_time);
+				break;
+			case 2:
+				resp_time *= 2;
+				fudge = 20;
+				DebugString("Response time = %d\n", resp_time);
+				break;
+			case 3:
+				resp_time *= 3;
+				fudge = 30;
+				DebugString("Response time = %d\n", resp_time);
+				break;
+		}
+	}
+
+	//
+	// Compute our new 'MaxAhead' value, based upon the response time of our
+	// connection and our desired frame rate.
+	// 'MaxAhead' in frames is:
+	//
+	// (resp_time / 2 ticks) * (1 sec/60 ticks) * (n Frames / sec)
+	//
+	// resp_time is divided by 2 because, as reported, it represents a round-
+	// trip, and we only want to use a one-way trip.
+	//
+	maxahead = frame_send_rate + (resp_time * Session.DesiredFrameRate) / (2 * TIMER_SECOND);
+
+	//
+	// Now, we have to round 'maxahead' so it's an even multiple of our
+	// send rate.  It also must be at least thrice the FrameSendRate.
+	// (Isn't "thrice" a cool word?)
+	//
+	maxahead = ((maxahead + fudge - 1) / frame_send_rate) * frame_send_rate;
+	maxahead = std::max(maxahead, (int)frame_send_rate * 3);
+	maxahead = std::min(maxahead, frame_send_rate * ((frame_send_rate + 249) / frame_send_rate));
+
+	ev.Type = EventClass::TIMING;
+	ev.Data.Timing.DesiredFrameRate = Session.DesiredFrameRate;
+	ev.Data.Timing.MaxAhead = maxahead + (Scen->Special.IsFogOfWar ? 10 : 0);
+	ev.Data.Timing.FrameSendRate = frame_send_rate;
+
+	OutList.push_back(ev);
+
+	//
+	// Adjust my connection retry timing.  These values set the retry timeout
+	// to just over one round-trip time, the 'maxretries' to -1, and the
+	// connection timeout to allow for about 4 retries.
+	//
+	if (Session.Players.Count() == 1 && resp_time == 0) {
+		resp_time = TIMER_SECOND / 2;
+	}
+	net->Set_Timing (resp_time + TIMER_SECOND / 6, -1, std::max<unsigned>(2 * TIMER_SECOND, (resp_time*8) + TIMER_SECOND / 4), false);
 }
 
 
-/// <summary>Queues timing selected from the synchronized report census.</summary>
-static void Generate_Real_Timing_Event(void)
+/***************************************************************************
+ * Generate_Process_Time_Event -- Generates a PROCESS_TIME event           *
+ *                                                                         *
+ * INPUT:                                                                  *
+ *      net         ptr to connection manager                              *
+ *                                                                         *
+ * OUTPUT:                                                                 *
+ *      none.                                                              *
+ *                                                                         *
+ * WARNINGS:                                                               *
+ *      none.                                                              *
+ *                                                                         *
+ * HISTORY:                                                                *
+ *   07/02/1996 BRR : Created.                                             *
+ *=========================================================================*/
+static void Generate_Process_Time_Event(ConnManClass *net)
 {
-	if (Frame < 0) {
-		return;
+	EventClass ev;
+	int avgticks;
+	unsigned int resp_time;			// connection response time, in ticks
+
+	//
+	// Measure the current connection response time.  This time will be in
+	// 60ths of a second, and represents full round-trip time of a packet.
+	// To convert to one-way packet time, divide by 2; to convert to game
+	// frames, ....uh....
+	//
+	resp_time = net->Response_Time();
+
+	//
+	// Adjust my connection retry timing.  These values set the retry timeout
+	// to just over one round-trip time, the 'maxretries' to -1, and the
+	// connection timeout to allow for about 4 retries.
+	//
+	switch (Session.LatencyFudge) {
+		case 0:
+			DebugString("Response time = %d\n", resp_time);
+			break;
+		case 1:
+			resp_time += resp_time >> 1;
+			DebugString("Response time = %d\n", resp_time);
+			break;
+		case 2:
+			resp_time *= 2;
+			DebugString("Response time = %d\n", resp_time);
+			break;
+		case 3:
+			resp_time *= 3;
+			DebugString("Response time = %d\n", resp_time);
+			break;
+	}
+	net->Set_Timing (resp_time + TIMER_SECOND / 6, -1, std::max<unsigned>(2 * TIMER_SECOND, (resp_time * 8) + TIMER_SECOND / 4), false);
+
+	if (IsMono) {
+		MonoClass::Enable();
+		Mono_Set_Cursor(0,23);
+		Mono_Printf("Processing Ticks:%03d Frames:%03d\n", Session.ProcessTicks,Session.ProcessFrames);
+		MonoClass::Disable();
 	}
 
-	unsigned int const frame = static_cast<unsigned int>(Frame);
-	int const master_id = Session.Master_Player_ID();
-	if (PlayerPtr == NULL || PlayerPtr->HeapID != master_id) {
-		return;
-	}
-	Session.Prepare_Network_Timing_Master(master_id, frame);
+	avgticks = Session.ProcessTicks / Session.ProcessFrames;
 
-	NetTiming::TimingCensus const census = Session.Network_Timing_Census(frame);
-	unsigned int const desired_frame_rate = NetTiming::Select_Desired_Frame_Rate(census,
-		static_cast<unsigned int>(std::clamp(Session.DesiredFrameRate, 1, 60)), NetTiming::Game_Speed_Frame_Rate(Options.GameSpeed));
-	NetTiming::TimingEvaluation const evaluation = Session.Evaluate_Network_Timing(census, desired_frame_rate, frame);
-	if (evaluation.Evaluated) {
-		DebugString("Network timing evaluation at frame %u: %u of %u reports fresh, worst process %u ms, RTT %u ms%s, wait %u ms, %u fps -> %s %u/%u\n",
-			frame, census.FreshProcessReports, census.ActivePlayers, (unsigned int)census.WorstProcessMilliseconds, (unsigned int)census.WorstRoundTrip,
-			census.RequiresConservativeTiming ? " (never measured)" : census.RoundTripComplete ? "" : " (incomplete)",
-			(unsigned int)census.WorstStallMilliseconds, desired_frame_rate, evaluation.Changed ? "change to" : "keep",
-			evaluation.Settings.FrameSendRate, evaluation.Settings.MaxAhead);
-	}
-	// Comparing against the staged target avoids resending a change that has not activated yet.
-	if (!evaluation.Evaluated || (evaluation.Settings == Session.Network_Timing_Target()
-		&& desired_frame_rate == static_cast<unsigned int>(Session.DesiredFrameRate))) {
-		return;
-	}
-
-	EventClass event;
-	memset(&event, 0, sizeof(event));
-	event.Type = EventClass::TIMING;
-	event.Data.Timing.DesiredFrameRate = desired_frame_rate;
-	event.Data.Timing.MaxAhead = evaluation.Settings.MaxAhead;
-	event.Data.Timing.FrameSendRate = evaluation.Settings.FrameSendRate;
-	OutList.push_back(event);
-}
-
-
-/// <summary>Queues the local process-time, waiting-time and worst-RTT report.</summary>
-static void Generate_Network_Report_Event(ConnManClass *net)
-{
-	if (Session.ProcessFrames <= 0) {
-		return;
-	}
-
-	int const average_process_milliseconds = std::clamp(Session.ProcessTicks / Session.ProcessFrames, 0,
-		static_cast<int>(NetTiming::MAXIMUM_PROCESS_MILLISECONDS));
-	std::optional<NetTiming::Milliseconds> const worst_round_trip = net->Worst_Local_Round_Trip_MS();
-
-	EventClass event;
-	memset(&event, 0, sizeof(event));
-	event.Type = EventClass::NETWORK_REPORT;
-	event.Data.NetworkReport.AverageProcessMilliseconds = static_cast<std::uint16_t>(average_process_milliseconds);
-	event.Data.NetworkReport.WorstRoundTripMilliseconds = !worst_round_trip || *worst_round_trip >= EventClass::NETWORK_RTT_UNAVAILABLE
-		? EventClass::NETWORK_RTT_UNAVAILABLE : static_cast<std::uint16_t>(*worst_round_trip);
-	// Evaluations run every other report, so each report covers the last two intervals.
-	int const worst_stall_ticks = std::max(Session.WorstStallTicks, Session.PreviousWorstStallTicks);
-	event.Data.NetworkReport.StallMilliseconds = static_cast<std::uint16_t>(std::clamp(worst_stall_ticks * 1000 / TIMER_SECOND, 0, 65535));
-	OutList.push_back(event);
+	ev.Type = EventClass::PROCESS_TIME;
+	ev.Data.ProcessTime.AverageTicks = avgticks;
+	OutList.push_back(ev);
 
 	Session.ProcessTicks = 0;
 	Session.ProcessFrames = 0;
-	Session.PreviousWorstStallTicks = Session.WorstStallTicks;
-	Session.WorstStallTicks = 0;
+
+	if (Session.Type == GAME_INTERNET && (Frame & 0x3FF) == 0) {
+		net->Reset_Response_Time(false);
+	}
 }
 
 
@@ -1703,10 +1920,6 @@ static int Send_Packets(ConnManClass *net, char *multi_packet_buf,
 		else {
 			ack_req = 1;
 		}
-		if (Session.CommProtocol == COMM_PROTOCOL_MULTI_E_COMP && Session.NumPlayers > 1
-			&& Frame - LastRoundTripProbeFrame >= ROUND_TRIP_PROBE_FRAMES && !net->Worst_Local_Round_Trip_MS()) {
-			ack_req = 1;
-		}
 
 		//.....................................................................
 		// Build & send out our message
@@ -1718,9 +1931,6 @@ static int Send_Packets(ConnManClass *net, char *multi_packet_buf,
 		num += processed;
 		if (processed) {
 			ack_req = 1;
-		}
-		if (ack_req) {
-			LastRoundTripProbeFrame = Frame;
 		}
 
 		net->Send_Private_Message (multi_packet_buf, packetlen, ack_req);
@@ -1889,10 +2099,9 @@ static RetcodeType Process_Receive_Packet(ConnManClass *net,
 		if (Session.Type != GAME_INTERNET) {
 			Session.PlayerLatency[index] = 0;
 		} else {
-			// The response time is counted in system timer ticks and the frame rate over a second.
 			unsigned int f = Ipx.Avg_Response_Time(index) / 2;
 			f *= LastFramesPerSecond;
-			Session.PlayerLatency[index] = (Frame - (f * TIMER_TICK_MILLISECONDS / 1000)) - frame;
+			Session.PlayerLatency[index] = (Frame - (f / TIMER_SECOND)) - frame;
 		}
 	}
 
@@ -2063,49 +2272,6 @@ static int Can_Advance(ConnManClass *net, int max_ahead, FrameSyncStruct *their,
 }	// end of Can_Advance
 
 
-static void Reconnect_Say(char const * text)
-{
-	if (text == NULL) {
-		return;
-	}
-
-	ReconnectLines.push_back(text);
-	if (ReconnectLines.size() > 200) {
-		ReconnectLines.erase(ReconnectLines.begin());
-	}
-}
-
-
-static UIReconnectState Reconnect_Notice(FrameSyncStruct * their, int num_conn, int seconds)
-{
-	UIReconnectState state;
-
-	for (int index = 0; index < Session.Players.Count() && index < MAX_PLAYERS; index++) {
-		UIReconnectPlayer player;
-		player.Name = Session.Shown_Name(Session.Players[index]->Player.ID, Session.Players[index]->Name);
-
-		unsigned progress = 0;
-		if (index > 0) {
-			int const connection = Ipx.Connection_Index(Session.Players[index]->Player.ID);
-			if (connection >= 0 && connection < num_conn) {
-				progress = SyncWaitElapsed - SyncBarFrameSync[connection].timing;
-			}
-		}
-
-		player.Color = (progress > 480) ? "#c80000" : ((progress > 240) ? "#c8c800" : "#00c800");
-		player.Filled = (progress >= 900) ? 0.0f : (1.0f - (float)progress / 900.0f);
-		state.Players.push_back(std::move(player));
-	}
-
-	state.Messages = ReconnectLines;
-
-	char buffer[128];
-	std::snprintf(buffer, sizeof(buffer), Fetch_String(TXT_TIME_ALLOWED), seconds);
-	state.TimeRemaining = buffer;
-	return(state);
-}
-
-
 /***************************************************************************
  * Process_Reconnect_Dialog -- processes the reconnection dialog           *
  *                                                                         *
@@ -2132,92 +2298,87 @@ static int Process_Reconnect_Dialog(CDTimerClass<SystemTimerClass> *timeout_time
 	FrameSyncStruct *their, int num_conn, int reconn, int fresh,
 	BasicTimerClass<SystemTimerClass> *timer)
 {
-	int oldest_index;						// index of person requiring a reconnect
-	int i,j;
-	char buf[256];							// for the notice's lines
+	static int displayed_time = 0;	// time value currently displayed
 
+
+	int new_time;
+	int i;
+
+	//------------------------------------------------------------------------
+	/// Update the frame-sync progress info the screen's bars are drawn from.
+	//------------------------------------------------------------------------
 	SyncWaitElapsed = *timer;
 	for (i = 0; i < num_conn; i++) {
 		SyncBarFrameSync[i] = their[i];
 	}
 
 	//------------------------------------------------------------------------
-	// The first time through, put the notice up and tell the player what is happening.
+	/// The first time through, open the screen.
 	//------------------------------------------------------------------------
 	if (fresh) {
 		TacticalActive = false;
-		ReconnectLines.clear();
 
-		while (Session.KickProposals.Count()) {
-			delete Session.KickProposals[0];
-			Session.KickProposals.Delete_Index(0);
-		}
-		memset(Session.KickVoteCount, 0, sizeof(Session.KickVoteCount));
-		memset(Session.KickVoteWho, 0xFF, sizeof(Session.KickVoteWho));
-
-		if (reconn) {
-			j = 0x7fffffff;
-			oldest_index = 0;
-			for (i = 0; i < num_conn; i++) {
-				if (their[i].frame < j) {
-					j = their[i].frame;
-					oldest_index = i;
-				}
-			}
-			if (Session.Is_Network_Game()) {
-				int const oldest_id = Ipx.Connection_ID(oldest_index);
-				sprintf(buf, Fetch_String(TXT_RECONNECTING_TO), Session.Shown_Name(oldest_id, Ipx.Connection_Name(oldest_id)).c_str());
-			} else {
-				sprintf(buf, Fetch_String(TXT_RECONNECTING_TO), Session.Shown_Name(Session.Players[1]->Player.ID, Session.Players[1]->Name).c_str());
-			}
-			Reconnect_Say(buf);
-			Reconnect_Say("");
-			if (Session.Type == GAME_INTERNET) {
-				Reconnect_Say(Fetch_String(TXT_RECONNECT_HELP3));
-				Reconnect_Say(Fetch_String(TXT_RECONNECT_HELP3B));
-				Reconnect_Say(Fetch_String(TXT_RECONNECT_HELP3C));
-			}
-			Reconnect_Say(Fetch_String(TXT_RECONNECT_HELP2));
-			if (Session.Type == GAME_INTERNET) {
-				Reconnect_Say(Fetch_String(TXT_RECONNECT_HELP2B));
-			} else if (Session.Type == GAME_IPX) {
-				Reconnect_Say(Fetch_String(TXT_RECONNECT_HELP4));
-			}
-			Reconnect_Say("");
-			Reconnect_Say(Fetch_String(TXT_RECONNECT_HELP5));
-			Reconnect_Say(Fetch_String(TXT_RECONNECT_HELP1));
-			Reconnect_Say("");
-		} else {
-			sprintf(buf, Fetch_String(TXT_WAITING_FOR_CONNECTIONS));
-			Reconnect_Say(buf);
+		int frames[ARRAY_SIZE(SyncBarFrameSync)];
+		int reported = 0;
+		for (i = 0; i < num_conn && i < (int)ARRAY_SIZE(frames); i++) {
+			frames[reported++] = their[i].frame;
 		}
 
-		UI_Diplomacy_Close();
-		ReconnectBox.Show(Reconnect_Notice(their, num_conn, (int)(*timeout_timer / TIMER_SECOND)));
+		UI_Reconnect_Open(reconn != 0, frames, reported);
+	}
+
+	UIReconnectPresenterClass * const screen = UI_Reconnect_Screen();
+	if (screen == NULL) {
 		return(0);
 	}
 
-	//------------------------------------------------------------------------
-	/// If the user hit Cancel, bail out of the game.
-	//------------------------------------------------------------------------
-	// The notice is modeless, so its kick votes and Cancel are read back on each pass.
-	if (ReconnectBox.Is_Shown()) {
-		ReconnectBox.Update(Reconnect_Notice(their, num_conn, (int)(*timeout_timer / TIMER_SECOND)));
+	unsigned timings[ARRAY_SIZE(SyncBarFrameSync)];
+	for (i = 0; i < (int)ARRAY_SIZE(timings); i++) {
+		timings[i] = SyncBarFrameSync[i].timing;
+	}
+	screen->Update_Bars((unsigned)SyncWaitElapsed, timings, (int)ARRAY_SIZE(timings));
 
-		int const kick = ReconnectBox.Take_Kick_Vote();
-		if (kick >= 0 && kick < Session.Players.Count()) {
-			Propose_Kick_Player(kick);
-		}
+	//------------------------------------------------------------------------
+	// Convert the timer to seconds
+	//------------------------------------------------------------------------
+	new_time = *timeout_timer / TIMER_SECOND;
 
-		if (ReconnectBox.Cancelled()) {
-			Close_Reconnect_Dialog();
-			return(1);
-		}
+	//------------------------------------------------------------------------
+	// If the timer has changed, or 'fresh' is set, tell the screen
+	//------------------------------------------------------------------------
+	if (fresh || new_time != displayed_time) {
+		displayed_time = new_time;
+		screen->Set_Time_Remaining(displayed_time);
+	}
+
+	UI_Reconnect_Service();
+
+	//------------------------------------------------------------------------
+	/// If the user gave up, bail out of the game.
+	//------------------------------------------------------------------------
+	if (screen->Cancelled) {
+		UI_Reconnect_Close();
+		TacticalActive = true;
+		Map.Flag_To_Redraw(GS_REDRAW_ALL);
+		return(1);
 	}
 
 	return(0);
 
 }	// end of Process_Reconnect_Dialog
+
+
+/// <summary>
+/// Fetches the connection index for a player.
+/// </summary>
+/// <param name="player">The player ID to look up.</param>
+/// <returns>Returns with the connection index that belongs to the player.</returns>
+static int Connection_Index(int player)
+{
+	return(Ipx.Connection_Index(player));
+}
+bool Cast_Kick_Vote(int kicker, int kickee);
+
 
 /// <summary>
 /// Finds a current session player by the stable ID used in the kick-vote arrays.
@@ -2279,6 +2440,13 @@ static bool Kick_Proposal_Already_Pending(int kicker, int kickee)
 }
 
 
+bool Kick_Vote_Is_Possible(int kicker, int kickee)
+{
+	return(Current_Player_From_ID(kicker) != NULL && Current_Player_From_ID(kickee) != NULL
+		&& !Kick_Vote_Already_Cast(kicker, kickee));
+}
+
+
 /// <summary>
 /// Removes a departing player as both a kick target and a voter, including pending proposals.
 /// </summary>
@@ -2318,54 +2486,6 @@ void Forget_Kick_Player(int player)
 		}
 		Session.KickVoteCount[target] = retained_count;
 	}
-}
-
-/// <summary>
-/// Proposes that a player be kicked out of the game.
-/// This routine is called when one of the kick buttons on the reconnect dialog is pressed.
-/// The proposal is sent to every other player and the local vote is cast right away.
-/// Proposing to kick yourself, or to kick anybody at all during a tournament game, earns
-/// nothing but a message in the dialog.
-/// </summary>
-/// <param name="id">Index into the session player list of the one to be kicked.</param>
-static void Propose_Kick_Player(int id)
-{
-	if (id < 0 || id >= Session.Players.Count()) {
-		return;
-	}
-
-	DebugString("Propose_Kick_Player %d - %s. Local id is %d\n", id, Session.Players[id]->Name, Session.Players[0]->Player.ID);
-
-	if (id == 0) {
-		Reconnect_Say(Fetch_String(TXT_RECONNECT_KICK_SELF));
-		return;
-	}
-
-	if (Session.Type == GAME_INTERNET && WestwoodOnline_Tournament) {
-		Reconnect_Say(Fetch_String(TXT_CANT_KICK));
-		return;
-	}
-
-	int const kicker = Session.Players[0]->Player.ID;
-	int const kickee = Session.Players[id]->Player.ID;
-	if (Current_Player_From_ID(kicker) == NULL || Current_Player_From_ID(kickee) == NULL
-		|| Kick_Vote_Already_Cast(kicker, kickee)) {
-		return;
-	}
-
-	GlobalPacketType gpacket;
-	NetGlobal::Initialize_Packet(gpacket, NET_PROPOSE_KICK);
-	strncpy(gpacket.Name, Session.Players[0]->Name, ARRAY_SIZE(gpacket.Name) - 1);
-	gpacket.Name[ARRAY_SIZE(gpacket.Name) - 1] = '\0';
-	gpacket.Kick.KickerID = static_cast<unsigned int>(kicker);
-	gpacket.Kick.KickeeID = static_cast<unsigned int>(kickee);
-
-	for (int i = 1; i < Session.Players.Count(); i++) {
-		DebugString("Sending kick proposal to %s\n", Session.Players[i]->Name);
-		Ipx.Send_Global_Message(&gpacket, sizeof(gpacket), 1, &Session.Players[i]->Address);
-	}
-
-	Cast_Kick_Vote(kicker, kickee);
 }
 
 
@@ -2413,7 +2533,8 @@ NetGlobal::DecodeError Kick_Packet_Received(int kicker, int kickee)
 /// <summary>
 /// Records a vote to kick a player out of the game.
 /// A player gets only the one vote against any given victim, so a repeat vote is quietly
-/// discarded. In a network game the vote is announced on the reconnect notice.
+/// discarded. In a network game the vote is announced in the reconnect dialog's message
+/// list, so everyone can see who wants whom gone.
 /// </summary>
 /// <param name="kicker">Player ID of the one casting the vote.</param>
 /// <param name="kickee">Player ID of the one being voted against.</param>
@@ -2438,17 +2559,22 @@ bool Cast_Kick_Vote(int kicker, int kickee)
 	Session.KickVoteWho[kickee][votes] = kicker;
 	Session.KickVoteCount[kickee]++;
 
-	if (Session.Is_Network_Game()) {
+	if (Session.Type == GAME_IPX || Session.Type == GAME_INTERNET) {
 		DebugString("Player %s votes to kick player %s from the game\n",
 			kicker_player->Name, kickee_player->Name);
 		snprintf(buffer, sizeof(buffer), Fetch_String(TXT_RECONNECT_KICK_RECEIVED),
-			Session.Shown_Name(kicker, kicker_player->Name).c_str(),
-			Session.Shown_Name(kickee, kickee_player->Name).c_str());
-		Reconnect_Say(buffer);
+			kicker_player->Name, kickee_player->Name);
+
+		UIReconnectPresenterClass * const screen = UI_Reconnect_Screen();
+		if (screen != NULL) {
+			screen->Record_Message(buffer);
+		}
 	}
 
 	return(true);
 }
+
+
 
 
 /// The name comes from the TS demo build, which ships this routine with symbols.
@@ -2460,8 +2586,13 @@ bool Cast_Kick_Vote(int kicker, int kickee)
 /// </summary>
 static void Close_Reconnect_Dialog(void)
 {
-	if (ReconnectBox.Is_Shown()) {
-		ReconnectBox.Hide();
+	//------------------------------------------------------------------------
+	// If the reconnect screen was shown, force the map to redraw.
+	//------------------------------------------------------------------------
+	bool const shown = UI_Reconnect_Has_View();
+	UI_Reconnect_Close();
+
+	if (shown) {
 		TacticalActive = true;
 		Map.Flag_To_Redraw(GS_REDRAW_ALL);
 		Map.Render();
@@ -2565,7 +2696,7 @@ static int Handle_Timeout(ConnManClass *net, FrameSyncStruct *their)
 	//------------------------------------------------------------------------
 	// For network, destroy the oldest connection
 	//------------------------------------------------------------------------
-	if (Session.Is_Network_Game()) {
+	if (Session.Type == GAME_IPX || Session.Type == GAME_INTERNET) {
 		j = 0x7fffffff;
 		oldest_index = 0;
 		for (i = 0; i < net->Num_Connections(); i++) {
@@ -2595,7 +2726,7 @@ static int Handle_Timeout(ConnManClass *net, FrameSyncStruct *their)
 				their[i].sent = their[i+1].sent;
 				their[i].recv = their[i+1].recv;
 			}
-			if (Session.Is_Network_Game()) {
+			if (Session.Type == GAME_IPX || Session.Type == GAME_INTERNET) {
 				Destroy_Connection(id,1);
 			}
 		}
@@ -2638,10 +2769,8 @@ static void Stop_Game(bool is_cancelled)
 		ConnectionLost = true;
 		if (!is_cancelled) Session.SawGameCompletion = true;
 		Session.OutOfSync = true;
-		if (!GameStatisticsPacketSent) {
-			Register_Game_End_Time();
-			Send_Statistics_Packet();
-		}
+		Register_Game_End_Time();
+		Send_Statistics_Packet();
 	}
 }	// end of Stop_Game
 
@@ -3194,8 +3323,6 @@ static int Execute_DoList(int max_houses, HousesType base_house,
 	HouseClass *hptr;
 	int i,j,k;
 	int index;
-	int const previous_execution_frame = LastExecutedFrame;
-	LastExecutedFrame = Frame;
 
 #if (TIMING_FIX)
 	//
@@ -3218,10 +3345,6 @@ static int Execute_DoList(int max_houses, HousesType base_house,
 		}
 	}
 #endif
-
-	if (Session.Record && !Session.Play) {
-		Queue_Record();
-	}
 
 	//------------------------------------------------------------------------
 	// Compare the checksums the other systems reported before executing any of
@@ -3250,7 +3373,7 @@ static int Execute_DoList(int max_houses, HousesType base_house,
 			// The identifier arrived over the network, so it is bounded before it
 			// reaches the heap or the out-of-sync flags.
 			//..................................................................
-			if (DoList[j].ID < 0 || DoList[j].ID >= Houses.Count()
+			if (!NetSemantic::Index_Is_Valid(DoList[j].ID, Houses.Count())
 				|| DoList[j].ID >= MAX_PLAYERS
 				|| Sync_Is_Out_Of_Sync(DoList[j].ID)) {
 				continue;
@@ -3281,7 +3404,7 @@ static int Execute_DoList(int max_houses, HousesType base_house,
 
 			Report_Out_Of_Sync(mismatches, mismatch_count, CRC, ARRAY_SIZE(CRC));
 
-			if (net == NULL || !Session.Is_Network_Game()) {
+			if (net == NULL || (Session.Type != GAME_IPX && Session.Type != GAME_INTERNET)) {
 
 				// A recording has nobody to decide with, so it keeps the plain box.
 				Session.Suspended++;
@@ -3359,13 +3482,14 @@ static int Execute_DoList(int max_houses, HousesType base_house,
 			// If this event was from the currently-executing player ID, and it's
 			// time to execute it, execute it.
 			//..................................................................
-			if (DoList[j].ID == hptr->HeapID && NetTiming::Event_Is_Due(DoList[j].Frame, DoList[j].IsExecuted, Frame)) {
+			if (DoList[j].ID == hptr->HeapID && Frame >= DoList[j].Frame &&
+				!DoList[j].IsExecuted) {
 
 				//...............................................................
 				// Error if it's too late to execute this packet!
 				// (Hack: disable this check for solo or skirmish mode.)
 				//...............................................................
-				if (DoList[j].Frame <= previous_execution_frame && DoList[j].Type !=
+				if (Frame > DoList[j].Frame && DoList[j].Type !=
 					EventClass::FRAMEINFO && Session.Type != GAME_NORMAL &&
 					Session.Type != GAME_SKIRMISH) {
 					Dump_Packet_Too_Late_Stuff(&DoList[j]);
@@ -3414,7 +3538,6 @@ static int Execute_DoList(int max_houses, HousesType base_house,
 						}
 						if (Session.Type == GAME_INTERNET && !GameStatisticsPacketSent && PlayerPtr != NULL && PlayerPtr == quithptr) {
 							DebugString("Sending game results because I quit, but didn't see completion");
-							Register_Game_End_Time();
 							Send_Statistics_Packet();
 						}
 					}
@@ -3438,7 +3561,8 @@ static int Execute_DoList(int max_houses, HousesType base_house,
 					//	for that player.  The HousesType for this event is the
 					// connection ID.
 					//............................................................
-						if (Session.Is_Network_Game() && net) {
+						if ((Session.Type == GAME_IPX ||
+							Session.Type == GAME_INTERNET) && net) {
 							index = net->Connection_Index (house);
 							if (index != -1) {
 								for (k = index; k < net->Num_Connections() - 1; k++) {
@@ -3561,7 +3685,7 @@ static void Queue_Record(void)
 	//------------------------------------------------------------------------
 	j = 0;
 	for (i = 0; i < (int)DoList.size(); i++) {
-		if (NetTiming::Event_Is_Due(DoList[i].Frame, DoList[i].IsExecuted, Frame)) {
+		if (Frame == DoList[i].Frame && !DoList[i].IsExecuted) {
 			j++;
 		}
 	}
@@ -3571,7 +3695,7 @@ static void Queue_Record(void)
 	//------------------------------------------------------------------------
 	Session.RecordFile.Write (&j,sizeof(j));
 	for (i = 0; i < (int)DoList.size(); i++) {
-		if (NetTiming::Event_Is_Due(DoList[i].Frame, DoList[i].IsExecuted, Frame)) {
+		if (Frame == DoList[i].Frame && !DoList[i].IsExecuted) {
 			Session.RecordFile.Write (&DoList[i],sizeof (EventClass));
 			j--;
 		}
@@ -3657,9 +3781,6 @@ static void Queue_Playback(void)
 	//	routine didn't write anything the first time through); do this after the
 	// CRC is computed, since we'll still need a CRC for Frame 0.
 	//------------------------------------------------------------------------
-	if (Frame == 0) {
-		LastExecutedFrame = -1;
-	}
 	if (Frame==0 && Session.Type!=GAME_NORMAL) {
 		return;
 	}

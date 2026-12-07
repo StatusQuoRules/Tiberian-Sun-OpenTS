@@ -1,48 +1,39 @@
-<!--
-	*************************************************************************
-	                              O P E N  T S
-	*************************************************************************
-	SPDX-License-Identifier: GPL-3.0-or-later
-	Copyright 2026 OpenTS contributors
-
-	See LICENSE.md for applicable additional terms and warranty disclaimers.
--->
 <rml>
 <head>
 	<title>Customize keyboard</title>
-	<link type="text/template" href="dialog.rml"/>
+	<link type="text/rcss" href="optionsbase.rcss"/>
 	<link type="text/rcss" href="keyboard.rcss"/>
+	<link type="text/rcss" href="nod-theme.rcss"/>
 </head>
-<body template="dialog" data-model="keyboard">
-	<p id="title">Customize Keyboard</p>
-	<div id="columns">
-		<div class="column" id="left">
-			<p class="caption">Category:</p>
-			<select id="categories" data-event-change="queue('category', ev.value)">
-				<option data-for="name : categories" data-attr-value="it_index" data-attrif-selected="it_index == categoryindex">{{name}}</option>
-			</select>
-			<div class="group" id="about">
-				<div class="rule"><span></span><label>Description:</label><span></span></div>
-				<div id="description">{{description}}</div>
-			</div>
-			<p class="caption" id="press">Press new shortcut key:</p>
-			<div id="hotkey-row"><div id="capture" class="hotkey"><span data-if="capturedname != ''">{{capturedname}}</span></div><button id="assign" data-event-click="queue('assign')">Assign</button></div>
-			<p class="caption tall">Currently assigned to:</p>
-			<p class="value" id="assigned-to">{{assignedto}}</p>
+<body class="nod-menu" data-model="keyboard" data-event-keydown="key()">
+	<div id="dialog" class="panel">
+		<div class="caption" id="title">Customize Keyboard</div>
+
+		<div class="caption" id="categorylabel">Category:</div>
+		<select id="category" data-attr-value="category" data-event-change="choose()">
+			<option data-for="name : categories" data-attr-value="it_index">{{ name }}</option>
+		</select>
+
+		<div class="caption" id="commandlabel">Commands:</div>
+		<div id="commands" class="list">
+			<div class="row" data-for="command : commands" data-class-picked="it_index == selectedcommand" data-event-click="pick(it_index)">{{ command.label }}</div>
 		</div>
-		<div class="column" id="right">
-			<p class="caption">Commands:</p>
-			<div id="commands" class="list"><div class="rows">
-				<div class="item" data-for="row : rows" data-class-selected="row.command == selected" data-event-click="queue('select', row.command)">{{row.name}}</div>
-			</div></div>
-			<p class="caption tall">Current shortcut:</p>
-			<p class="value" id="shortcut">{{shortcut}}</p>
-		</div>
-	</div>
-	<div id="buttons">
-		<button id="reset" data-event-click="queue('reset')">Reset All</button>
-		<button id="ok" data-event-click="queue('ok')">[[TXT_OK]]</button>
-		<button id="cancel" data-event-click="queue('cancel')">[[TXT_CANCEL]]</button>
+
+		<div id="descriptionbox">Description:</div>
+		<div id="description">{{ description }}</div>
+
+		<div class="caption" id="capturelabel">Press new shortcut key:</div>
+		<div id="capture" tabindex="auto" data-event-keydown="capture()">{{ capturedtext }}</div>
+		<div class="button" id="assign" data-event-click="press('assign')">Assign</div>
+
+		<div class="caption" id="assignedlabel">Currently assigned to:</div>
+		<div class="caption" id="shortcutlabel">Current shortcut:</div>
+		<div class="caption" id="assignedto">{{ assignedto }}</div>
+		<div class="caption" id="shortcut">{{ shortcut }}</div>
+
+		<div class="button" id="reset" data-event-click="press('reset')">Reset All</div>
+		<div class="button" id="ok" data-event-click="press('accept')">[[TXT_OK]]</div>
+		<div class="button" id="cancel" data-event-click="press('cancel')">[[TXT_CANCEL]]</div>
 	</div>
 </body>
 </rml>

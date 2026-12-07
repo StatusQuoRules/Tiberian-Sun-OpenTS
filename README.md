@@ -15,6 +15,13 @@ OpenTS is a community-led, open-source reconstruction of *Command & Conquer:
 Tiberian Sun*. Instead of patching or extending the retail executable, it
 rebuilds the engine as a standalone program.
 
+This fork carries native Apple Silicon builds of that engine for **macOS and
+iOS**. The iPad build is played by touch: it has no mouse pointer, a gesture
+layer in place of one, and an on-screen indicator that reports the mode the
+cursor would otherwise have shown. See [Running on macOS](#running-on-macos)
+and [Running on iOS](#running-on-ios). Everything below describes OpenTS itself
+and applies here too.
+
 OpenTS gives equal weight to two goals: maintaining a playable engine and
 providing a capable platform for modding and engine development. Work on one
 goal should not come at the expense of the other.
@@ -45,12 +52,9 @@ endorsed by Electronic Arts.
 
 ## Downloads
 
-- **Releases** are the recommended builds. Every release on the
-  [releases page](https://github.com/OpenTS-Developers/OpenTS/releases) carries
-  a zip per platform, `OpenTS-<version>-Win32.zip` and
-  `OpenTS-<version>-x64.zip`, each containing `Game.exe`, `Language.dll`, and
-  `Game.pdb`. The 32-bit build runs on both 32-bit and 64-bit Windows and has
-  the longer runtime history; the 64-bit build runs on 64-bit Windows only.
+- **Releases** are the recommended builds. Each zip on the
+  [releases page](https://github.com/OpenTS-Developers/OpenTS/releases)
+  contains `Game.exe`, `Language.dll`, and `Game.pdb`.
 - **Nightly builds** are development snapshots from the
   [Engine nightly](https://github.com/OpenTS-Developers/OpenTS/actions/workflows/engine-nightly.yml)
   workflow. Download the latest one without a GitHub account through
@@ -67,18 +71,123 @@ endorsed by Electronic Arts.
 
 OpenTS supports Windows 10 version 1903 (build 18362) and newer. Earlier
 Windows versions are untested and unsupported. Wine may work, but there is no
-supported native Linux build. The processor must support SSE4.2; see
-[Supported target](docs/BUILDING.md#supported-target).
-
-Keep a saved game with the platform that wrote it, and play a network game with
-peers on the same platform. The 32-bit and 64-bit builds write saves and
-network packets at their own pointer widths, and neither checks which platform
-produced what it is reading, so a mismatch surfaces as a failed load or a
-desync.
+supported native Linux build.
 
 OpenTS supplies the engine, not the game data: the installation above
 provides the original assets. There is no installer, and no extra runtime
 library or launch argument is required.
+
+## Running on macOS
+
+This fork builds and runs the engine natively on Apple Silicon. The game data
+still comes from a copy of Tiberian Sun you own.
+
+Install the tools:
+
+```bash
+brew install cmake ninja
+brew install --cask steamcmd
+```
+
+Fetch the game data from your own Steam account:
+
+```bash
+./scripts/get-assets.sh <your_steam_username>
+```
+
+The script downloads app 2229880 into `Run/`, skips the Windows executables the
+engine replaces, and checks that the archives startup needs actually arrived.
+Steam Guard prompts for a code on first login. **Quit the Steam desktop client
+first**: steamcmd shares its data directory, and a running client holds a lock
+that makes steamcmd hang after "Verifying installation..." with no error. Set
+`OPENTS_GAME_DIR` to put the data somewhere other than `Run/`.
+
+Build the engine:
+
+```bash
+git submodule update --init --recursive
+cmake -S . -B build/native -G Ninja \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DOPENTS_EXPERIMENTAL_NATIVE=ON
+cmake --build build/native --target OpenTS
+```
+
+Build the `OpenTS` target rather than everything: the C++ test harnesses pass
+MSVC-only flags and link `kernel32`, so they do not configure here.
+
+Run it:
+
+```bash
+build/native/bin/Game -DATADIR=Run -USERDIR=build/native/user
+```
+
+`-USERDIR` is where saves, `SUN.INI` and logs are written, so pointing it at a
+scratch directory leaves an existing install untouched. Full screen is a
+setting in the display options screen.
+
+Windows supplies the window, message loop and cursor itself; every other
+platform gets them from `platform/win32compat`, which serves the Win32 surface
+the engine is written against out of [SDL](https://github.com/libsdl-org/SDL).
+[Building OpenTS](docs/BUILDING.md) covers the build in full.
+
+## Running on iOS
+
+The same engine runs on iPad. It needs an Apple developer account to sign with
+and a device paired to the Mac; a paid account provisions for a year, a free
+one for seven days.
+
+Copy the signing template and fill it in. The real file is git-ignored, so no
+team identifier, signing identity or device UDID is ever committed:
+
+```bash
+cp scripts/build/ios/ios-signing.env.example scripts/build/ios/ios-signing.env
+```
+
+It names `OPENTS_IOS_TEAM_ID`, `OPENTS_IOS_CODESIGN_IDENTITY` (use an **Apple
+Development** identity — a Distribution one will not install directly),
+`OPENTS_IOS_BUNDLE_ID` and `OPENTS_IOS_DEVICE`. Then build, sign, install, and
+copy the game data into the app's own container:
+
+```bash
+./scripts/build/ios/package-ios.sh --clean --install --push-data --launch
+```
+
+`--push-data` is only needed the first time, or when the data changes. After
+that `--resign-only --install` is the fast loop. **Unlock the device first** —
+a locked iPad refuses the install.
+
+`docs/BUILDING.md` covers the presets, the on-device data layout and how the
+bundle is put together.
+
+### Playing by touch
+
+There is no mouse pointer on iOS, so the cursor's two jobs are split: gestures
+do what the pointer did, and an indicator reports what its shape used to say.
+
+| Gesture | Action |
+| --- | --- |
+| Tap | Select, or give the order under your finger |
+| Drag with one finger | Rubber-band select |
+| Drag with two fingers | Pan the map, 1:1, with a coasting flick |
+| Press and hold | Cancel the current mode, then deselect |
+| Tap during a movie | Skip it |
+
+Nothing is dispatched until a gesture is known, so a second finger arriving
+turns a pending tap into a pan without leaving a stray click behind — which in
+this game would otherwise issue an order or place a building. Pinch zoom is
+deliberately absent: the tactical view magnifies an already-drawn frame rather
+than revealing more map, so pinching out would only blur it.
+
+An icon in the bottom left corner shows the game's own cursor artwork,
+animated, whenever it is saying something a finger cannot: sell, repair, power,
+waypoint and super weapon modes while they are armed, and a unit that is
+standing somewhere it can deploy. It stays empty the rest of the time, because
+with no hover the shapes that merely describe what is under the pointer can
+only appear after the tap that already acted.
+
+The frame is laid out for the device's own display rather than a fixed
+resolution, and the frame rate is capped by `MaxFrameRate` in the `[Video]`
+section of `SUN.INI`.
 
 ## Documentation
 
@@ -114,7 +223,7 @@ reasoning.
 
 ## Building
 
-OpenTS builds for 32-bit and 64-bit Windows with Visual Studio 2022 and CMake.
+OpenTS builds as a 32-bit Windows target with Visual Studio 2022 and CMake.
 [Building OpenTS](docs/BUILDING.md) documents the exact requirements,
 commands, and outputs.
 

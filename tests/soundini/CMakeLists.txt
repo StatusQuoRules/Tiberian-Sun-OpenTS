@@ -28,5 +28,4 @@ opents_add_test(SoundIni
     DEFINITIONS WIN32 _WINDOWS _MBCS NOMINMAX
     UTF8
     STAMP
-    DOCTEST
 )

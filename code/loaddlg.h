@@ -69,6 +69,10 @@ class FileEntryClass {
 
 class LoadOptionsClass
 {
+	// The screen's behavior, which reads the file list, the suggested description and the
+	// save confirmation this class owns.
+	friend class UISaveBrowserPresenterClass;
+
 	public:
 		/*
 		**	This defines the style of the dialog
@@ -96,27 +100,26 @@ class LoadOptionsClass
 		virtual ~LoadOptionsClass (void);
 
 		bool Load(void);
-		bool Save(char * description, std::size_t size);
+		bool Save(char * description);
 		bool Delete(void);
 
 		void Pick_Filename(char * file_name);
 		bool Files_Present(void);
+
+		// Reads the folder into Files, newest first. The control the list is shown in is a
+		// view's business, so it is not touched here.
+		void Build_List(void);
 
 		virtual bool Load_File(const char * file_name);
 		virtual bool Save_File(const char * file_name, const char * descr);
 		virtual bool Delete_File(const char * file_name);
 		virtual bool Read_File(FileEntryClass * entry, WIN32_FIND_DATAA * ff);
 
-		static bool Stamp_Strings(FileEntryClass const & entry, char * date, std::size_t datesize,
-			char * timeofday, std::size_t timesize);
-
 	protected:
 		/*
 		**	Internal routines
 		*/
 		void Clear_List (void);                                     // clears the list & game # array
-		void Gather_Files (void);                                   // reads the saves into Files, newest first
-		int Initial_Row (void) const;                               // the row the list opens on
 		int Num_From_Ext (char *fname);                             // translates filename to file #
 		static int __cdecl Compare(const void *p1, const void *p2); // for qsort()
 
@@ -127,6 +130,11 @@ class LoadOptionsClass
 
 		// The box a completed save confirms itself with, or TXT_NONE when it reports elsewhere.
 		virtual int Save_Confirmation(void) const;
+
+		/*
+		 * These handlers are members so that they can reach the dialog's protected data.
+		 */
+
 
 		/*
 		**	This is the requested style of the dialog
@@ -141,12 +149,11 @@ class LoadOptionsClass
 		char const * Extension;
 
 		/*
-		 * The caller's buffer with the description to suggest for the game about to be saved.
-		 * After a save it holds the description the player typed, cut to DescriptionSize
-		 * bytes. It is NULL for the load and delete styles.
+		 * This points to the caller's buffer holding the description to suggest for the game
+		 * about to be saved, and it receives whatever the player finally types. It is NULL
+		 * for the load and delete styles, which have nothing to describe.
 		 */
 		char * Description;
-		std::size_t DescriptionSize;
 
 		/*
 		 * This is how much free disk space, expressed in bytes, must be available before the
@@ -156,6 +163,13 @@ class LoadOptionsClass
 		unsigned int MinSpaceRequired;
 
 	public:
+		/*
+		 * This points to the routine to call on every pass of the dialog's message loop, or
+		 * NULL if there is none. It is what lets the game underneath keep running while the
+		 * dialog is up.
+		 */
+		bool (*Callback)();
+
 		/*
 		 * This records the state of the dialog. It holds STATE_PENDING while the dialog is
 		 * up and becomes the outcome that closed it, so a handler that rejects the player's

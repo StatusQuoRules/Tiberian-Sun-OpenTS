@@ -8,6 +8,7 @@
  ******************************************************************************/
 
 #include "always.h"
+#include "chaos.h"
 
 #include "tiberium.h"
 
@@ -16,7 +17,6 @@
 #include "astar.h"
 #include "ccini.h"
 #include "cell.h"
-#include "dbgprint.h"
 #include "findmake.h"
 #include "globals.h"
 #include "incdec.h"
@@ -116,8 +116,7 @@ bool TiberiumClass::Read_INI(CCINIClass const & ini)
 
 			case 2:
 				Overlay = OverlayTypes[OVERLAY_LARGE_TIBERIUM01];
-				RampVariety = 0;
-				FrameCount = 12;
+				FrameCount = 1;
 				Variety = 12;
 				break;
 
@@ -151,25 +150,28 @@ bool TiberiumClass::Read_INI(CCINIClass const & ini)
 
 
 /// <summary>
-/// Finds the tiberium type of the name given, creating it when a slot is free.
+/// Creates the tiberium types the rules ask for.
+/// This routine walks the list of tiberium names in the rules and either updates the
+/// matching tiberium type or creates a fresh one for each name it finds there.
 /// </summary>
-/// <returns>Returns with the tiberium type, or NULL for "none" or when all four slots are
-/// taken.</returns>
-TiberiumClass * TiberiumClass::Find_Or_Make(char const * name)
+bool TiberiumClass::Process(CCINIClass const & ini)
 {
-	if (Tiberiums.Count() < TIBERIUM_COUNT) {
-		return(TFind_Or_Make<TiberiumClass>(name, Tiberiums));
-	}
-
-	for (int index = 0; index < Tiberiums.Count(); index++) {
-		if (stricmp(Tiberiums[index]->IniName, name) == 0) {
-			return(Tiberiums[index]);
+	char buffer[24];
+	int count = ini.Entry_Count("Tiberiums");
+	for (int i = 0; i < count; i++) {
+		char const * index = ini.Get_Entry("Tiberiums", i);
+		if (ini.Get_String("Tiberiums", index, "", buffer, sizeof(buffer)) > 0) {
+			int tibindex = atoi(index);
+			TiberiumClass * tib;
+			if (tibindex < Tiberiums.Count()) {
+				tib = Tiberiums[tibindex];
+			} else {
+				tib = new TiberiumClass(buffer);
+			}
+			tib->Read_INI(ini);
 		}
 	}
-
-	// Storage has compartments for only four slots.
-	DebugString("[Tiberiums] %s skipped: only %d types fit.\n", name, TIBERIUM_COUNT);
-	return(NULL);
+	return(true);
 }
 
 
@@ -278,7 +280,7 @@ void TiberiumClass::Tiberium_Spread(void)
 		for (int i = 0; i < Tiberiums.Count(); i++) {
 			if (!Tiberiums[i]->SpreadTimer) {
 				Tiberiums[i]->Spread_AI();
-				Tiberiums[i]->SpreadTimer = Tiberiums[i]->SpreadDelay;
+				Tiberiums[i]->SpreadTimer = (int)(Tiberiums[i]->SpreadDelay * V29ChaosClass::Creep_Delay_Scale());
 			}
 		}
 	}
@@ -325,7 +327,7 @@ void TiberiumClass::Spread_AI(void)
 		 * The amount we spread depends on how many spreads are enqueued.
 		 * Randomize it so that it feels more natural.
 		 */
-		int count = std::min(25, std::max(5, (int)(SpreadQueue.Count() * SpreadPercentage)));
+		int count = std::min(V29ChaosClass::Creep_Spread_Cap(25), std::max(5, (int)(SpreadQueue.Count() * SpreadPercentage)));
 		count = (abs(Scen->RandomNumber()) % count) + 1;
 
 		/*
@@ -370,6 +372,14 @@ void TiberiumClass::Spread_AI(void)
 			if (possible_spreads != 0) {
 				cellptr->Spread_Tiberium();
 				index++;
+
+				/*
+				 * V29 creep: cells deep inside a large field spread extra times.
+				 */
+				int bonus = V29ChaosClass::Creep_Bonus_Spreads(cellptr, SpreadQueue.Count());
+				for (int b = 0; b < bonus; b++) {
+					cellptr->Spread_Tiberium();
+				}
 
 				/*
 				 * If there's more than one possibility, then re-enqueue this cell to spread again later.
@@ -505,7 +515,7 @@ void TiberiumClass::Tiberium_Growth(void)
 		for (int i = 0; i < Tiberiums.Count(); i++) {
 			if (!Tiberiums[i]->GrowthTimer) {
 				Tiberiums[i]->Growth_AI();
-				Tiberiums[i]->GrowthTimer = Tiberiums[i]->GrowthDelay * (Scen->Special.IsTGrowth ? 0.3 : 1.0);
+				Tiberiums[i]->GrowthTimer = Tiberiums[i]->GrowthDelay * (Scen->Special.IsTGrowth ? 0.3 : 1.0) * V29ChaosClass::Creep_Delay_Scale();
 			}
 		}
 	}

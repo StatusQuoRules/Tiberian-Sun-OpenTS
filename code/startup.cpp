@@ -45,7 +45,6 @@
 #include "_rules.h"
 #include "_surface.h"
 #include "_tactica.h"
-#include "_ui.h"
 #include "_zbuffer.h"
 #include "aircraft.h"
 #include "airctype.h"
@@ -53,10 +52,8 @@
 #include "alphashp.h"
 #include "anim.h"
 #include "animtype.h"
-#include "audio/audioengine.h"
 #include "blight.h"
 #include "brain.h"
-#include "bsurface.h"
 #include "building.h"
 #include "builtype.h"
 #include "bullet.h"
@@ -71,6 +68,7 @@
 #include "deploymentconfig.h"
 #include "drive.h"
 #include "droppod.h"
+#include "audio/audioengine.h"
 #include "dsurface.h"
 #include "empulse.h"
 #include "except.h"
@@ -78,10 +76,7 @@
 #include "fly.h"
 #include "fog.h"
 #include "gamedirs.h"
-#include "gamewindow.h"
-#include "globals.h"
 #include "goptions.h"
-#include "headless.h"
 #include "house.h"
 #include "houstype.h"
 #include "hover.h"
@@ -97,8 +92,8 @@
 #include "light.h"
 #include "lightcon.h"
 #include "mech.h"
-#include "misc.h"
 #include "mixfile.h"
+#include "misc.h"
 #include "movie.h"
 #include "msgloop.h"
 #include "netdlg.h" // for Shutdown_Network.
@@ -113,14 +108,13 @@
 #include "scenario.h"
 #include "scheme.h"
 #include "script.h"
-#include "sdl/sdlwindow.h"
 #include "session.h"
 #include "shapeset.h"
 #include "side.h"
 #include "sidebar.h"
+#include "spawner.h"
 #include "smudge.h"
 #include "smudtype.h"
-#include "spawner.h"
 #include "sun.h"
 #include "super.h"
 #include "suprtype.h"
@@ -144,7 +138,6 @@
 #include "tube.h"
 #include "tunnel.h"
 #include "tutorial.h"
-#include "ui/uishell.h"
 #include "unit.h"
 #include "unittype.h"
 #include "vanim.h"
@@ -162,12 +155,16 @@
 #include "wwmouse.h"
 #include "zbuffer.h"
 
-#include <cfloat>
-#include <chrono>
 #include <lzo/lzoconf.h>
+
 #include <shellapi.h>
+
+#include <conio.h>
+#ifdef _WIN32
+#include <io.h>
+#endif
+#include <cfloat>
 #include <string>
-#include <thread>
 #include <vector>
 
 extern	HINSTANCE LanguageResources;
@@ -218,7 +215,6 @@ void Reset_Surfaces(void)
 			VisibleSurface = NULL;
 		}
 
-		UIShell.Shutdown();
 		Video_Shutdown();
 
 		surfaces_reset = true;
@@ -346,13 +342,54 @@ static int Build_Arguments(char const * path_to_exe, char ** & argv)
 }
 
 
-/// <summary>
-/// Claims the mutexes that keep a second copy of the game from running.
-/// When another copy already holds them, its window is brought to the front instead.
-/// </summary>
-/// <returns>bool; Were the mutexes claimed? False means another copy is running.</returns>
-static bool Claim_Single_Instance(void)
+/***********************************************************************************************
+ * main -- Initial startup routine (preps library systems).                                    *
+ *                                                                                             *
+ *    This is the routine that is first called when the program starts up. It basically        *
+ *    handles the command line parsing and setting up library systems.                         *
+ *                                                                                             *
+ * INPUT:   argc  -- Number of command line arguments.                                         *
+ *                                                                                             *
+ *          argv  -- Pointer to array of command line argument strings.                        *
+ *                                                                                             *
+ * OUTPUT:  Returns with execution failure code (if any).                                      *
+ *                                                                                             *
+ * WARNINGS:   none                                                                            *
+ *                                                                                             *
+ * HISTORY:                                                                                    *
+ *   03/20/1995 JLB : Created.                                                                 *
+ *=============================================================================================*/
+int CALLBACK WinMain ( HINSTANCE instance , HINSTANCE , char * , int command_show )
 {
+	int		argc;       //Command line argument count
+	char **	argv;       //Pointers to command line arguments
+	char	path_to_exe[MAX_PATH];
+	char	buffer[512];
+
+	// First, so that everything after it is covered, including the rest of this function.
+	Install_Exception_Handler();
+
+	ProgramInstance = instance;
+
+	// Refuses a build whose type sizes do not match the ones LZO was compiled against.
+	if (lzo_init() != LZO_E_OK) return(1);
+
+	Debug_Init();
+
+	// Handed over now because the exception path may not ask the logger for anything: the
+	// thread that crashed may be the one holding the logger's lock.
+	Exception_Register_Log_File(Debug_Log_File_Name());
+
+	// LZO asks for this before any codec call. It validates rather than initializes, and a
+	// vendored static build cannot fail it, but thirdparty/lzo is upgraded in place and a
+	// later release may expect the call.
+	int const lzo_status = lzo_init();
+	if (lzo_status != LZO_E_OK) {
+		DebugString("lzo_init failed with %d.\n", lzo_status);
+		MessageBox(NULL, "The compression library failed its startup check. This build is faulty.", "OpenTS", MB_OK | MB_ICONERROR);
+		return(EXIT_FAILURE);
+	}
+
 	/*
 	 * Create a mutex with a unique name to TibSun in order to determine if
 	 * our app is already running.
@@ -378,7 +415,7 @@ static bool Claim_Single_Instance(void)
 			AppMutex = NULL;
 		}
 		DebugString("TibSun is already running...Bail!\n");
-		return(false);
+		return(EXIT_SUCCESS);
 	} else {
 
 		DebugString("Create AppMutex okay.\n");
@@ -413,7 +450,7 @@ static bool Claim_Single_Instance(void)
 				if (GetLastError () == ERROR_ALREADY_EXISTS) {
 					CloseHandle (AutoPlayMutex);
 					AutoPlayMutex = NULL;
-					std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+					Sleep (2500);
 				} else {
 					DebugString("Create AutoPlayMutex.\n");
 				}
@@ -421,55 +458,6 @@ static bool Claim_Single_Instance(void)
 		} while (AutoPlayMutex == NULL);
 
 		DebugString ("Got AutoPlayMutex okay.\n");
-	}
-
-	return(true);
-}
-
-
-/***********************************************************************************************
- * main -- Initial startup routine (preps library systems).                                    *
- *                                                                                             *
- *    This is the routine that is first called when the program starts up. It basically        *
- *    handles the command line parsing and setting up library systems.                         *
- *                                                                                             *
- * INPUT:   argc  -- Number of command line arguments.                                         *
- *                                                                                             *
- *          argv  -- Pointer to array of command line argument strings.                        *
- *                                                                                             *
- * OUTPUT:  Returns with execution failure code (if any).                                      *
- *                                                                                             *
- * WARNINGS:   none                                                                            *
- *                                                                                             *
- * HISTORY:                                                                                    *
- *   03/20/1995 JLB : Created.                                                                 *
- *=============================================================================================*/
-int CALLBACK WinMain ( HINSTANCE instance , HINSTANCE , char * , int )
-{
-	int		argc;       //Command line argument count
-	char **	argv;       //Pointers to command line arguments
-	char	path_to_exe[MAX_PATH];
-	char	buffer[512];
-
-	// First, so that everything after it is covered, including the rest of this function.
-	Install_Exception_Handler();
-
-	ProgramInstance = instance;
-
-	Debug_Init();
-
-	// Handed over now because the exception path may not ask the logger for anything: the
-	// thread that crashed may be the one holding the logger's lock.
-	Exception_Register_Log_File(Debug_Log_File_Name());
-
-	// LZO asks for this before any codec call. It validates rather than initializes, and a
-	// vendored static build cannot fail it, but thirdparty/lzo is upgraded in place and a
-	// later release may expect the call.
-	int const lzo_status = lzo_init();
-	if (lzo_status != LZO_E_OK) {
-		DebugString("lzo_init failed with %d.\n", lzo_status);
-		Main_Window_Error_Box("OpenTS", "The compression library failed its startup check. This build is faulty.");
-		return(EXIT_FAILURE);
 	}
 
 	atexit(Prog_End);
@@ -504,20 +492,7 @@ int CALLBACK WinMain ( HINSTANCE instance , HINSTANCE , char * , int )
 
 	int error_code = EXIT_FAILURE;
 
-	bool const parsed = Parse_Command_Line(argc, argv);
-
-#ifdef _DEBUG
-	// Debug builds show the console without -XC, except to a headless run, which shows nothing.
-	if (!Headless::Is_Active()) {
-		Debug_Init_Console();
-	}
-#endif
-
-	if (parsed && Headless::Check_Request() && Apply_Game_Directories()) {
-
-		if (!Debug_MultipleInstances && !Headless::Is_Active() && !Claim_Single_Instance()) {
-			return(EXIT_SUCCESS);
-		}
+	if (Parse_Command_Line(argc, argv) && Apply_Game_Directories()) {
 
 		Exception_Run_Immediate_Test();
 
@@ -528,13 +503,6 @@ int CALLBACK WinMain ( HINSTANCE instance , HINSTANCE , char * , int )
 		 */
 		DeploymentConfig.Read_File(Data_Directory().c_str());
 		Init_Search_Folders(DeploymentConfig.SearchPaths.c_str());
-
-		std::string uidirectory = path;
-		if (!uidirectory.empty() && uidirectory.back() != '\\' && uidirectory.back() != '/') {
-			uidirectory += '\\';
-		}
-		uidirectory += "ui\\";
-		CDFileClass::Add_Search_Drive(uidirectory.c_str());
 
 		// The recording's name was settled during static initialization, before there was
 		// anywhere for a player's files to go. Naming it again settles it where it belongs.
@@ -563,68 +531,61 @@ int CALLBACK WinMain ( HINSTANCE instance , HINSTANCE , char * , int )
 			WindowedMode = !Options.Fullscreen;
 		}
 
-		// A headless run never shows its window, so the frame only has to be small and valid.
-		if (Headless::Is_Active()) {
-			WindowedMode = true;
-			Options.ScreenWidth = 640;
-			Options.ScreenHeight = 480;
-		}
-
 		Keyboard = new KeyboardClass();
 
 		/*
 		**	If there is not enough disk space free, don't allow the product to run.
 		*/
 		if (Disk_Space_Available() < INIT_FREE_DISK_SPACE) {
-			snprintf(buffer, sizeof(buffer), Fetch_String(TXT_CRITICALLY_LOW), (INIT_FREE_DISK_SPACE) / (1024 * 1024));
-			if (!Main_Window_Confirm_Box(Fetch_String(TXT_SHORT_TITLE), buffer, Fetch_String(TXT_YES), Fetch_String(TXT_NO))) {
+			wsprintf (buffer, Fetch_String(TXT_CRITICALLY_LOW), (INIT_FREE_DISK_SPACE) / (1024 * 1024));
+			int reply = MessageBox(NULL, buffer, Fetch_String(TXT_SHORT_TITLE), MB_ICONQUESTION|MB_YESNO);
+			if (reply == IDNO) {
 				return(EXIT_FAILURE);
 			}
 		}
 
-		if (Options.ScreenWidth == -1 || Options.ScreenHeight == -1) {
+		if (Session.ShowInternetDebug) {
 			Options.ScreenWidth = 640;
-			Options.ScreenHeight = 480;
+			Options.ScreenHeight = 400;
+		}
+
+		if (Options.ScreenWidth == -1 || Options.ScreenHeight == -1) {
+			int framewidth = 0;
+			int frameheight = 0;
+
+			if (Win_Preferred_Frame_Size(framewidth, frameheight)) {
+				Options.ScreenWidth = framewidth;
+				Options.ScreenHeight = frameheight;
+			} else {
+				Options.ScreenWidth = 640;
+				Options.ScreenHeight = 480;
+			}
 		}
 
 		VisibleRect = Rect(0, 0, Options.ScreenWidth, Options.ScreenHeight);
 		VideoModeWidth = Options.ScreenWidth;
 		VideoModeHeight = Options.ScreenHeight;
 
-		if (!Game_Window_Open(Options.ScreenWidth, Options.ScreenHeight)) {
-			Main_Window_Error_Box(Fetch_String(TXT_SHORT_TITLE), Fetch_String(TXT_VIDEO_ERROR));
-			exit(EXIT_FAILURE);
-		}
+		Create_Main_Window(instance, command_show, Options.ScreenWidth, Options.ScreenHeight);
 
 		Exception_Run_Post_Window_Test();
 
-		// A headless run plays nothing, so it opens no audio device.
-		if (!Headless::Is_Active()) {
-			AudioEngine.Init();
-		}
+		AudioEngine.Init();
 
 		int drawablewidth = 0;
 		int drawableheight = 0;
-		int refreshrate = Main_Window_Refresh_Rate();
-		NativeWindow nativewindow = Main_Window_Native();
-		if (!Main_Window_Drawable_Size(drawablewidth, drawableheight)
+		int refreshrate = Win_Window_Refresh_Rate(MainWindow);
+		NativeWindow nativewindow = Win_Native_Window(MainWindow);
+		if (!Win_Window_Drawable_Size(MainWindow, drawablewidth, drawableheight)
 			|| !Video_Init(nativewindow, drawablewidth, drawableheight, refreshrate)) {
-			Main_Window_Error_Box(Fetch_String(TXT_SHORT_TITLE), Fetch_String(TXT_VIDEO_ERROR));
+			MessageBox(MainWindow, Fetch_String(TXT_VIDEO_ERROR), Fetch_String(TXT_SHORT_TITLE), MB_ICONWARNING);
 			exit(EXIT_FAILURE);
 		}
 
 		VisibleSurface = DSurface::Create_Primary();
 		if (VisibleSurface == NULL) {
-			Main_Window_Error_Box(Fetch_String(TXT_SHORT_TITLE), Fetch_String(TXT_VIDEO_ERROR));
+			MessageBox(MainWindow, Fetch_String(TXT_VIDEO_ERROR), Fetch_String(TXT_SHORT_TITLE), MB_ICONWARNING);
 			exit(EXIT_FAILURE);
-		}
-
-		UIShell.Init();
-
-		// A window that is never shown never gains the focus, and the loops that wait for it
-		// would never end.
-		if (Headless::Is_Active()) {
-			GameInFocus = true;
 		}
 
 		do {
@@ -647,14 +608,14 @@ int CALLBACK WinMain ( HINSTANCE instance , HINSTANCE , char * , int )
 
 		AlphaBuffer = new ABuffer(Rect(TacticalRect.X, TacticalRect.Y, 480, 480 - TacticalRect.Y));
 
-		MouseCursor = new WWMouseClass();
+		MouseCursor = new WWMouseClass(MainWindow);
 		MouseCursor->Capture_Mouse();
 
 		/*
 		**	Check for forced intro movie run disabling. If the conquer
 		**	configuration file says "no", then don't run the intro.
 		*/
-		if (!Special.IsFromInstall && !Spawner_Is_Requested() && !Headless::Is_Active()) {
+		if (!Special.IsFromInstall && !Spawner_Is_Requested()) {
 			Special.IsFromInstall = ConfigINI.Get_Bool("Intro", "PlayIntro", true);
 		}
 
@@ -662,7 +623,7 @@ int CALLBACK WinMain ( HINSTANCE instance , HINSTANCE , char * , int )
 		**	Regardless of whether we should run it or not, here we're
 		**	gonna change it to say "no" in the future.
 		*/
-		if (Special.IsFromInstall == true && !Spawner_Is_Requested() && !Headless::Is_Active()) {
+		if (Special.IsFromInstall == true && !Spawner_Is_Requested()) {
 			ConfigINI.Put_Bool("Intro", "PlayIntro", false);
 
 			// Left closed, so that saving opens it for writing itself.
@@ -680,13 +641,27 @@ int CALLBACK WinMain ( HINSTANCE instance , HINSTANCE , char * , int )
 		HiddenSurface->Fill(0);
 		Update_Visible_Surface(HiddenSurface);
 
+		/*
+		**	Flag that this is a clean shutdown (not killed with Ctrl-Alt-Del)
+		*/
+		ReadyToQuit = 1;
+
 		AudioEngine.End();
 
-		Windows_Message_Handler();
+		/*
+		**	Post a message to our message handler to tell it to clean up.
+		*/
+		PostMessage(MainWindow, WM_DESTROY, 0, 0);
 
-		Game_Window_Begin_Shutdown();
+		/*
+		**	Wait until the message handler has dealt with the message
+		*/
+		do
+		{
+			Windows_Message_Handler();
+		}while (ReadyToQuit == 1);
 
-		error_code = Headless::Is_Active() ? Headless::Exit_Code() : EXIT_SUCCESS;
+		error_code = EXIT_SUCCESS;
 
 	} else {
 
@@ -695,7 +670,7 @@ int CALLBACK WinMain ( HINSTANCE instance , HINSTANCE , char * , int )
 		 * either, so a directory the game cannot use is reported where it will be seen.
 		 */
 		if (*Game_Directory_Error() != '\0') {
-			Main_Window_Error_Box(Fetch_String(TXT_SHORT_TITLE), Game_Directory_Error());
+			MessageBox(NULL, Game_Directory_Error(), Fetch_String(TXT_SHORT_TITLE), MB_ICONEXCLAMATION|MB_OK);
 		}
 
 		// The help and the invalid option message are of no use if the console closes with
@@ -761,8 +736,6 @@ void __cdecl Prog_End(void)
 	ArtINI.Clear();
 	FSRuleINI.Clear();
 	FSAIINI.Clear();
-	MPRuleINI.Clear();
-	FSMPRuleINI.Clear();
 	EditorINI.Clear();
 	ConfigINI.Clear();
 	ConfigINI.Clear();
@@ -852,7 +825,7 @@ void __cdecl Prog_End(void)
 	}
 
 	if (CloakingSurface != NULL) {
-		delete CloakingSurface;
+		delete (Surface *)CloakingSurface;
 		CloakingSurface = NULL;
 	}
 
@@ -1039,9 +1012,6 @@ void __cdecl Prog_End(void)
 		CloseHandle(AppMutex);
 		AppMutex = NULL;
 	}
-
-	// The renderer let go of the window when the surfaces were reset above.
-	Game_Window_Close();
 }
 
 /***********************************************************************************************
@@ -1062,9 +1032,19 @@ void Emergency_Exit(void)
 {
 	AudioEngine.End();
 
-	Windows_Message_Handler();
+	ReadyToQuit = 1;
 
-	Game_Window_Begin_Shutdown();
+	/*
+	**	Post a message to our message handler to tell it to clean up.
+	*/
+	PostMessage(MainWindow, WM_DESTROY, 0, 0);
+
+	while (MainWindow) {
+		Windows_Message_Handler();
+		if (ReadyToQuit != 1) {
+			break;
+		}
+	}
 
 
 	if (MouseCursor) {
@@ -1072,6 +1052,8 @@ void Emergency_Exit(void)
 		delete MouseCursor;
 	}
 	MouseCursor = NULL;
+
+	PostQuitMessage(EXIT_SUCCESS);
 
 	Shutdown_Network();
 
